@@ -194,9 +194,11 @@ export class Session {
       station,
       focusId,
       crew,
+      hazards,
     } = this.world;
     return structuredClone({
       crew,
+      hazards,
       tick,
       seed,
       place,

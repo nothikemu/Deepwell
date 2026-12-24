@@ -23,7 +23,8 @@ export type CrewCommand =
   | { kind: "bedWater"; cell: number }
   | { kind: "bedPick"; cell: number }
   | { kind: "tankStock"; item: ItemId }
-  | { kind: "tankTake"; item: ItemId };
+  | { kind: "tankTake"; item: ItemId }
+  | { kind: "muster"; on: boolean };
 
 export const CREW_KINDS: readonly string[] = [
   "priority",
@@ -34,6 +35,7 @@ export const CREW_KINDS: readonly string[] = [
   "bedPick",
   "tankStock",
   "tankTake",
+  "muster",
 ];
 
 /** People are picked last, so anything you came for wins the key. */
@@ -113,6 +115,10 @@ export function applyCrew(
   const clock = clockOf(world);
   const refuse = (reason: CrewRefusal) => ({ ok: false as const, reason });
   switch (command.kind) {
+    case "muster":
+      crew.muster = command.on;
+      for (const r of crew.residents) replan(world, r, clock, []);
+      return { ok: true };
     case "priority":
       crew.priorities = { ...crew.priorities, [command.job]: clamp(command.level, 0, 3) };
       for (const r of crew.residents) replan(world, r, clock, []);

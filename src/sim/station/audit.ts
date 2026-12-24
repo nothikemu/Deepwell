@@ -29,11 +29,22 @@ export function audit(state: StationState): string[] {
   if (state.air.gas.some((x) => x < 0)) problems.push("a gas quantity is negative");
   if (state.water.some((x) => x < 0)) problems.push("a water quantity is negative");
   for (let s = 0; s < SPECIES; s += 1) {
-    const converted = s === GAS.oxygen ? -l.breathed : s === GAS.carrier ? l.breathed : 0;
+    const used = l.breathed + l.burned;
+    const converted = s === GAS.oxygen ? -used : s === GAS.carrier ? used : 0;
     const expected = l.baseline.gas[s]! + l.gasIn[s]! - l.gasOut[s]! + l.seeped[s]! + converted;
     check(GAS_NAMES[s]!, now.gas[s]!, expected);
   }
-  check("water", now.water, l.baseline.water + l.waterRain - l.waterOverboard - l.waterUsed);
+  check(
+    "water",
+    now.water,
+    l.baseline.water +
+      l.waterRain +
+      l.waterSea -
+      l.waterOverboard -
+      l.waterUsed -
+      l.waterBailed -
+      l.waterDried,
+  );
   check(
     "stored charge",
     now.charge,
@@ -44,6 +55,10 @@ export function audit(state: StationState): string[] {
     l.powerGenerated + l.powerDischarged,
     l.powerUsed + l.powerCharged + l.powerCurtailed,
   );
-  check("heat", now.heat, l.baseline.heat + l.heatMachines + l.heatAmbient + l.heatGas);
+  check(
+    "heat",
+    now.heat,
+    l.baseline.heat + l.heatMachines + l.heatAmbient + l.heatGas + l.heatFire,
+  );
   return problems;
 }

@@ -2,7 +2,15 @@
  * A dive: swimming, air and pressure, the field hazards, mining and finds, anchors and the line.
  * Everything that happens below the waterline, in fixed ticks and integer subpixels.
  */
-import { lampReach, LOAN_SUIT, REEL, suitHeld, tierHeld, type Suit } from "../../content/gear";
+import {
+  lampReach,
+  LOAN_SUIT,
+  REEL,
+  suitHeld,
+  tierHeld,
+  toolItem,
+  type Suit,
+} from "../../content/gear";
 import { fishSpec } from "../../content/food";
 import { getItem, type ItemId } from "../../content/items";
 import { BAND_DEPTH, regionIndexAt, Rock, ROCKS } from "../../content/sea";
@@ -27,6 +35,8 @@ import {
   type SeaEdits,
   type Terrain,
 } from "./terrain";
+import { newCrab, stepCrab, type Crab } from "./creature";
+import { useTool } from "./tools";
 
 export interface Stock {
   item: ItemId;
@@ -92,6 +102,11 @@ export interface DiveState {
   diver: Diver | null;
   nextCache: number;
   dives: number;
+  toolUse: Partial<Record<ItemId, number>>;
+  crab: Crab | null;
+  hoardTaken: boolean;
+  /** The rival crew's diver, when they're working this water. */
+  visitor: { x: number; y: number; met: boolean } | null;
 }
 
 export interface DiveInput {
@@ -127,6 +142,12 @@ export type DiveEvent =
   | { type: "snagged" }
   | { type: "released" }
   | { type: "scalded" }
+  | { type: "creature_warning" }
+  | { type: "creature_hit" }
+  | { type: "bait_dropped" }
+  | { type: "hoard_taken" }
+  | { type: "rival_hailed" }
+  | { type: "tool_broken"; item: ItemId }
   | { type: "sounded"; count: number }
   | { type: "stroke" }
   | {
@@ -151,6 +172,10 @@ export const createDiveState = (seed: number): DiveState => ({
   diver: null,
   nextCache: 1,
   dives: 0,
+  toolUse: {},
+  crab: null,
+  hoardTaken: false,
+  visitor: null,
 });
 
 const HALF_W = pxToSub(6);
@@ -211,6 +236,7 @@ export function cargoDrag(inventory: InventoryState, gear: Gear): boolean {
 export function startDive(dive: DiveState, inventory: InventoryState): Diver {
   const gear = gearOf(inventory);
   dive.dives += 1;
+  dive.crab = newCrab(terrainFor(dive.seed).layout.nest);
   dive.diver = {
     x: cellCentre(0),
     y: pxToSub(14),
@@ -657,7 +683,16 @@ export type DiveFocus =
   | { kind: "find"; item: ItemId; x: number; y: number }
   | { kind: "rock"; rock: number; x: number; y: number }
   | { kind: "fish"; item: ItemId }
-  | { kind: "net"; item: ItemId; x: number; y: number };
+  | { kind: "net"; item: ItemId; x: number; y: number }
+  | { kind: "bait"; item: ItemId }
+  | { kind: "hoard" }
+  | { kind: "rival" };
+
+/** Something in the pack a crab would take: a live fish or a feed cake. */
+const baitIn = (inventory: InventoryState): ItemId | null =>
+  (inventory.containers.pack ?? []).find(
+    (s) => s && (s.item === "I454" || (fishSpec(s.item)?.space ?? 0) > 0),
+  )?.item ?? null;
 
 /** What interacting would do right now, for the prompt and for the press. */
 export function diveFocus(dive: DiveState, inventory: InventoryState): DiveFocus | null {
@@ -668,6 +703,14 @@ export function diveFocus(dive: DiveState, inventory: InventoryState): DiveFocus
   const [cx, cy] = centreCell(d);
   if (d.snagged) return { kind: "release" };
   if (cy <= 1 && Math.abs(cx) <= 3) return { kind: "surface" };
+  if (dive.visitor && !dive.visitor.met && adjacent(d, dive.visitor.x, dive.visitor.y, REACH * 2))
+    return { kind: "rival" };
+  if (!dive.hoardTaken && adjacent(d, terrain.layout.hoard.x, terrain.layout.hoard.y))
+    return { kind: "hoard" };
+  const crab = dive.crab;
+  const bait = crab && crab.mood !== "feed" ? baitIn(inventory) : null;
+  if (bait && Math.hypot(crab!.x - d.x, crab!.y - d.y) <= 8 * TILE_SUB)
+    return { kind: "bait", item: bait };
   const gateSwitch = terrain.layout.switches.find((s) => adjacent(d, s.x, s.y));
   if (gateSwitch)
     return {
@@ -701,12 +744,20 @@ export function diveFocus(dive: DiveState, inventory: InventoryState): DiveFocus
   return null;
 }
 
+const HOARD: readonly Stock[] = [
+  { item: "I062", count: 2 },
+  { item: "I063", count: 2 },
+  { item: "I113", count: 1 },
+];
+
 function interact(
   dive: DiveState,
   inventory: InventoryState,
   events: DiveEvent[],
+  tick: number,
 ): { inventory: InventoryState; surfaced: boolean } {
   const d = dive.diver!;
+  const terrain = terrainFor(dive.seed);
   const gear = gearOf(inventory);
   const focus = diveFocus(dive, inventory);
   const keep = { inventory, surfaced: false };
@@ -773,6 +824,29 @@ function interact(
       const at: [number, number] = [focus.x, focus.y];
       return { inventory: gather(dive, d, inventory, focus.item, at, events), surfaced: false };
     }
+    case "bait": {
+      const next = takeItems(inventory, [[focus.item, 1]], ["pack"]);
+      if (!next) return keep;
+      dive.crab!.fedUntil = tick + 1800;
+      events.push({ type: "bait_dropped" });
+      return { inventory: next, surfaced: false };
+    }
+    case "hoard": {
+      dive.hoardTaken = true;
+      events.push({ type: "hoard_taken" });
+      const at: [number, number] = [terrain.layout.hoard.x, terrain.layout.hoard.y];
+      let held = inventory;
+      for (const stock of HOARD) {
+        for (let i = 0; i < stock.count; i += 1)
+          held = gather(dive, d, held, stock.item, at, events);
+      }
+      return { inventory: held, surfaced: false };
+    }
+    case "rival": {
+      dive.visitor!.met = true;
+      events.push({ type: "rival_hailed" });
+      return keep;
+    }
     case "fish":
       dive.journal = { ...dive.journal, fish: [...dive.journal.fish, focus.item] };
       events.push({ type: "fish_seen", item: focus.item });
@@ -799,7 +873,19 @@ function work(dive: DiveState, inventory: InventoryState, events: DiveEvent[]): 
   d.confirmCut = null;
   dig(dive.edits, job.x, job.y);
   events.push({ type: "mined", item: job.find });
-  return job.find ? gather(dive, d, inventory, job.find, [job.x, job.y], events) : inventory;
+  const next = job.find ? gather(dive, d, inventory, job.find, [job.x, job.y], events) : inventory;
+  // Whatever tool did the cutting wears.
+  const needs = ROCKS[rock]!.needs;
+  const tool = needs === "drill" ? toolItem("drill", gear.drill as 1) : null;
+  const pick =
+    !tool && tierHeld(has(next), "pick")
+      ? toolItem("pick", tierHeld(has(next), "pick") as 1)
+      : null;
+  const worn = tool ?? pick;
+  if (!worn) return next;
+  const result = useTool(dive, next, worn);
+  if (result.broken) events.push({ type: "tool_broken", item: worn });
+  return result.inventory;
 }
 
 function setAnchor(dive: DiveState, d: Diver, events: DiveEvent[]) {
@@ -841,11 +927,33 @@ function sound(dive: DiveState, inventory: InventoryState, tick: number, events:
   events.push({ type: "sounded", count: cells.length });
 }
 
+/** The warden crab's turn: a warning first, and a bite that takes air, not life. */
+function animal(
+  dive: DiveState,
+  d: Diver,
+  env: { slack: boolean; lit: boolean },
+  tick: number,
+  events: DiveEvent[],
+) {
+  const crab = dive.crab;
+  if (!crab) return;
+  const signal = stepCrab(crab, d, env, tick);
+  if (signal === "warning") events.push({ type: "creature_warning" });
+  if (signal === "hit") {
+    d.air = Math.max(0, d.air - 300);
+    const away = Math.sign(d.x - crab.x) || 1;
+    d.vx = away * pxPerSecondToSubPerTick(120);
+    d.vy = -pxPerSecondToSubPerTick(40);
+    events.push({ type: "creature_hit" });
+  }
+}
+
 export function stepDive(
   dive: DiveState,
   inventory: InventoryState,
   input: DiveInput,
   tick: number,
+  env: { slack: boolean; lit: boolean } = { slack: false, lit: false },
 ): DiveStep {
   const d = dive.diver!;
   const terrain = terrainFor(dive.seed);
@@ -857,7 +965,7 @@ export function stepDive(
   clearOfLifts(dive, terrain, d, tick);
   if (d.mining && (input.left || input.right || input.up || input.down)) d.mining = null;
   if (input.interact) {
-    const result = interact(dive, held, events);
+    const result = interact(dive, held, events, tick);
     held = result.inventory;
     if (result.surfaced) return { inventory: held, events, outcome: "surfaced" };
   }
@@ -866,6 +974,7 @@ export function stepDive(
   held = work(dive, held, events);
   vents(dive, terrain, d, tick, events);
   snag(terrain, d, events);
+  animal(dive, d, env, tick, events);
   if (d.silt > 0) d.silt = Math.max(0, d.silt - (Math.abs(d.vx) + Math.abs(d.vy) === 0 ? 3 : 1));
   if (tick % BREATH_TICKS === 0) breathe(dive, terrain, d, gear, held, tick, events);
 

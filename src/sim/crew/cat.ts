@@ -5,6 +5,7 @@ import { hashCell } from "../../core/random";
 import { roomAt } from "../station/layout";
 import type { World } from "../world";
 import { clockOf } from "./planner";
+import { blocksOf } from "../hazard/safety";
 import { findRoute, onFloor } from "./nav";
 import type { Ears } from "./talk";
 import { walkRoute } from "./walk";
@@ -44,7 +45,7 @@ export function catMinute(world: World, events: Ears): void {
   if (!from || cat.route.length) return;
   const away = world.place === "sea";
   if (away && cat.place !== "at the landing") {
-    const route = findRoute(from, LANDING, world.crew.blockedLadders);
+    const route = findRoute(from, LANDING, blocksOf(world).ladders, blocksOf(world).spans);
     if (route) {
       cat.route = route;
       cat.place = "at the landing";
@@ -56,7 +57,7 @@ export function catMinute(world: World, events: Ears): void {
   const choices = NAP_SPOTS.filter((s) => !staleRoom(world, s.spot));
   if (!choices.length) return;
   const pick = choices[Math.floor(hashCell(world.seed, now, 5, 3) * choices.length)]!;
-  const route = findRoute(from, pick.spot, world.crew.blockedLadders);
+  const route = findRoute(from, pick.spot, blocksOf(world).ladders, blocksOf(world).spans);
   if (!route) return;
   cat.route = route;
   cat.place = pick.label;

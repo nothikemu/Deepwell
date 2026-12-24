@@ -46,7 +46,10 @@ export type FixtureKind =
   | "brood"
   | "radio"
   | "resident"
-  | "cat";
+  | "cat"
+  | "fire"
+  | "breach"
+  | "bail";
 
 export interface FixtureSpec {
   id: string;

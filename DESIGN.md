@@ -75,6 +75,19 @@ commit and push after each; report what each leaves out instead of calling its c
 | Socket key, net wand and signal paddle have items but no recipes yet                        | No recipe ships without a working tool                                | Craftable placeholders           | They return with wear (M5), brood tanks (M4) and the town skiff (M6)                    |
 | Under water the build, inspect and overlay keys mean anchor, sounding and chart             | No new keys to learn beyond M                                         | Separate dive bindings           | The hint line changes below the surface                                                 |
 
+### 2026-12-24: Milestone 5 choices
+
+| Choice                                                                                             | Why                                               | Alternative rejected     | Consequence                                                          |
+| -------------------------------------------------------------------------------------------------- | ------------------------------------------------- | ------------------------ | -------------------------------------------------------------------- |
+| Fire, breaches, wear and sealed doors live in the station state with their own ledgers             | §06 wants every gain and loss accounted           | A separate effects layer | The audit stays exact through a fire or flood                        |
+| Storms are planned the evening before, warned 90 minutes ahead and strike once                     | §05 asks for forecasts; §14 forbids hidden faults | Random strikes           | You can prepare, and the dive gate closes                            |
+| A storm opens one seam or parts one cable                                                          | Recovery should be a clear job                    | Layered damage           | Peaceful play stays viable                                           |
+| Nothing on standard play destroys cargo, takes the last tool or kills anyone                       | Brief's recoverability rule                       | Losses                   | A collapse means rescue and a day's rest; the loan pick never breaks |
+| Every incident is logged as cause, warning, decision, recovery                                     | §05                                               | Event captions only      | The crew board lists the record                                      |
+| Crew fight fire and bail on their own; patches and cable repairs wait for you                      | Parts stay your decision                          | Full auto-repair         | A seam keeps leaking until you act                                   |
+| One animal, the warden crab: warns, lunges, sleeps at slack water, ignores a dark lamp, takes bait | §05 asks for an encounter with a quiet route      | Damage-based combat      | No attack button; named bosses wait for M7                           |
+| The rival crew takes only what was never yours                                                     | §05 rival you can walk away from                  | Contested resources      | Declining costs nothing                                              |
+
 ### 2026-12-24: Milestone 4 choices
 
 | Choice                                                                                                            | Why                                                                                         | Alternative rejected       | Consequence                                             |
@@ -213,6 +226,21 @@ their average plus what is on someone's mind. Bad air, standing water and a dark
 remark, a reaction and a memory. Simulation: `src/sim/crew` (planner, step, kitchen, garden, tank,
 routes); it touches the station only through work orders, device use and power draw.
 
+## Trouble (authored in `src/content/hazards.ts`)
+
+| Trouble      | Starts from                                     | Your options                                                   | Ends when                    |
+| ------------ | ----------------------------------------------- | -------------------------------------------------------------- | ---------------------------- |
+| Squall       | Planned at dusk for the next day, from day 3    | Stay out of the water, wait                                    | It passes, about three hours |
+| Breach       | A storm opening a seam (Works, aft, Habitation) | Patch (Dry or Wet Patch), bail, open the aft door to the grate | Sealed and the floor dry     |
+| Parted cable | A storm surge                                   | Mend with Braided Lead                                         | The segment is whole         |
+| Fire         | Sparks from a surge                             | Beat it out, wedge the door to smother it                      | Out, burnt or smothered      |
+| Wear         | Running machines                                | Service with cloth (to 60%) or grease (to full)                | Above 30%                    |
+| Collapse     | Six minutes somewhere dangerous                 | Help them up, or a crewmate will                               | Rested                       |
+| Rival        | Some mornings from day 4                        | Meet their diver, or ignore them                               | They cast off                |
+
+Sealed doors and fire cut walking routes; a fire near a ladder closes it. Residents flee, muster on
+your call and reroute when a way closes. A rescue from below grants two quiet hours.
+
 ## Movement and input rules
 
 Walk 92, climb 64, ground accel 780, braking 950, gravity 680, terminal 230, hop 140 px/s. Hitbox
@@ -289,6 +317,19 @@ clear a cell or pass a hatch.
 | Return to a changed cave, recover a marked bundle, surface with something that changes a rig decision           | Tests: bundle recovery; sea iron fired in the kiln; tide wheel        |
 | Pressure warning readable without sound                                                                         | Text and caption                                                      |
 | No hostile pursuit or bosses                                                                                    | None                                                                  |
+
+## Milestone 5 gate
+
+| Requirement (§05)                                                                     | State                                                                         |
+| ------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| Forecast storms, leaks, fires, damage, wear                                           | Done                                                                          |
+| Wildlife and combat with a quiet route                                                | One animal; no weapons                                                        |
+| Evacuation and rescue                                                                 | Muster, flight, collapse and rescue                                           |
+| Rival activity                                                                        | A visiting crew                                                               |
+| A director that respects the simulation                                               | Storms and visits only, never while something else is wrong or after a rescue |
+| Cause, warning, decision, recovery log                                                | Done                                                                          |
+| Power loss with flooding, interrupted rescue, cut evacuation route, long low pressure | Tests                                                                         |
+| Rival, animal, lost tool, restored service, reopened compartment                      | Tests                                                                         |
 
 ## Milestone 4 gate
 

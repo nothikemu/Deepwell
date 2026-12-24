@@ -9,6 +9,8 @@ import { devicesOf, type StationState } from "../sim/station/state";
 import { REMOVABLE, type CraftStation } from "../sim/station/work";
 import { countOf } from "./messages";
 import { searchRecipes, type Tool } from "./planning";
+import { CONDITION } from "../content/hazards";
+import { conditionOf } from "../sim/station/perils";
 import { el } from "./dom";
 
 /** What a panel needs from the interface that owns it. */
@@ -132,6 +134,18 @@ export function renderInspect(
 
   const device = kit.station.devices.find((d) => d.id === target);
   const segment = kit.station.segments.find((s) => `segment:${s.id}` === target);
+  if (device && kit.station.disabled.includes(device.id)) {
+    const worn = conditionOf(kit.station, device.id) <= 0;
+    panel.append(el("p", "status bad", worn ? "Stopped: worn out." : "Stopped: under water."));
+  }
+  const condition = device ? conditionOf(kit.station, device.id) : CONDITION.full;
+  if (device && condition < CONDITION.full - 1000) {
+    const percent = Math.round((condition * 100) / CONDITION.full);
+    panel.append(
+      el("p", condition < CONDITION.worn ? "status warn" : "quiet", `Condition ${percent}%.`),
+      kit.buttonRow([["i:service", "Service it (cloth or grease)"]]),
+    );
+  }
   if (device?.kind === "fan") {
     const override = device.controller.override;
     const mode = override ? (override.value ? "i:run" : "i:stop") : "i:auto";

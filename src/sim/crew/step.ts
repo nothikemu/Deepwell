@@ -23,6 +23,8 @@ import type { World } from "../world";
 import { catMinute, catStep } from "./cat";
 import { growOneDay, harvest, plant, seedToSow, sortSeed, thirsty, waterRoom } from "./garden";
 import { abandonCooking, plateUp, spoil, startCooking, takePortion } from "./kitchen";
+import { collapse, help, type HazardEvent } from "../hazard/events";
+import { blocksOf, dangerAt, routeCut } from "../hazard/safety";
 import { findRoute } from "./nav";
 import {
   bedSpot,
@@ -44,6 +46,7 @@ import { walkRoute } from "./walk";
 import type { Leg } from "./nav";
 
 export type CrewEvent =
+  | HazardEvent
   | Spoken
   | WorkEvent
   | { type: "cooked"; item: ItemId }
@@ -86,7 +89,7 @@ function ladderTaken(world: World, r: Resident, leg: Climb): boolean {
 function travel(world: World, r: Resident): void {
   const leg = r.route[0]!;
   if (leg.kind === "climb" && r.y === rowSub(leg.from)) {
-    if (world.crew.blockedLadders.includes(leg.ladder)) {
+    if (blocksOf(world).ladders.includes(leg.ladder)) {
       release(world, r);
       return;
     }
@@ -304,6 +307,19 @@ function act(world: World, r: Resident, clock: Clock, events: CrewEvent[]): void
       fitOrder(world, order, events);
       return finish(world, r);
     }
+    case "rescue": {
+      const patient = crew.residents.find((o) => o.id === t.partner);
+      if (!patient || patient.hurt === null) return finish(world, r);
+      r.pose = "work";
+      t.progress += 1;
+      if (t.progress < t.total) return;
+      help(world, patient, events);
+      return finish(world, r);
+    }
+    case "flee":
+    case "muster":
+      r.pose = "idle";
+      break;
     case "pedal": {
       const dynamo = world.station.devices.find((d) => d.kind === "dynamo");
       const done = chargeShare(world) > 0.8 || clock.now >= t.until || crew.priorities.power === 0;
@@ -336,6 +352,10 @@ export function crewMove(world: World): CrewEvent[] {
   world.station.running = { range: false, aerator: false, radio: false };
   for (const d of world.station.devices) if (d.kind === "dynamo") d.assisted = false;
   for (const r of world.crew.residents) {
+    if (r.hurt !== null) {
+      r.pose = "sleep";
+      continue;
+    }
     if (r.route.length) travel(world, r);
     else if (r.task) act(world, r, clock, events);
     else r.pose = "idle";
@@ -397,16 +417,7 @@ function missedMeals(r: Resident, clock: Clock): void {
 function stillWanted(world: World, r: Resident, clock: Clock): boolean {
   const t = r.task!;
   const crew = world.crew;
-  if (
-    r.route.some(
-      (leg) =>
-        leg.kind === "climb" &&
-        crew.blockedLadders.includes(leg.ladder) &&
-        r.y === rowSub(leg.from),
-    )
-  ) {
-    return false;
-  }
+  if (routeCut(r, blocksOf(world))) return false;
   switch (t.kind) {
     case "order": {
       const order = world.station.orders.find((o) => o.id === t.order);
@@ -424,11 +435,16 @@ function stillWanted(world: World, r: Resident, clock: Clock): boolean {
       return crew.cooking !== null;
     case "pedal":
       return chargeShare(world) < 0.8;
+    case "rescue":
+      return crew.residents.find((o) => o.id === t.partner)?.hurt !== null;
+    case "muster":
+      return crew.muster && clock.now < t.until;
     case "sleep":
     case "habit":
     case "anchor":
     case "rest":
     case "chat":
+    case "flee":
       return clock.now < t.until;
     default:
       return true;
@@ -437,6 +453,8 @@ function stillWanted(world: World, r: Resident, clock: Clock): boolean {
 
 /** Keep at it unless something clearly more pressing turns up. */
 function keeps(current: Task, next: Task): boolean {
+  // Danger and alarms cut in at once.
+  if (next.score >= 2000 && next.score > current.score) return false;
   // A protected break starts on time, whatever is in hand.
   if (next.kind === "habit" && next.score >= 800 && current.kind !== "sleep") {
     return current.kind === "habit";
@@ -504,6 +522,7 @@ function invite(world: World, r: Resident, clock: Clock): void {
 }
 
 export function replan(world: World, r: Resident, clock: Clock, events: CrewEvent[]): void {
+  if (r.hurt !== null) return;
   if (r.task && !stillWanted(world, r, clock)) release(world, r);
   if (!whereIs(r)) return;
   const { best, passed } = plan(world, r, clock);
@@ -569,6 +588,15 @@ function remarks(world: World, r: Resident, clock: Clock, events: CrewEvent[]): 
   if (dx < 2.5 && world.motion.y === r.y && speak(world, r, "greet", events)) r.greeted = clock.now;
 }
 
+/** Too long somewhere dangerous and they go down. */
+function exposure(world: World, r: Resident, events: CrewEvent[]): void {
+  if (r.hurt !== null) return;
+  const spot = whereIs(r);
+  const danger = spot ? dangerAt(world, spot.column, spot.floorRow) : null;
+  r.exposure = danger ? r.exposure + 1 : Math.max(0, r.exposure - 1);
+  if (r.exposure >= 6) events.push(...collapse(world, r.id));
+}
+
 /** The station's own notes, once a day each. */
 export function doreen(world: World, key: DoreenNote, events: CrewEvent[]): void {
   const crew = world.crew;
@@ -618,11 +646,19 @@ export function crewMinute(world: World): CrewEvent[] {
     if (crew.protected[id]! <= clock.now) delete crew.protected[id];
   }
   departures(world, events);
+  // Trouble makes everyone look up at once.
+  const alarm =
+    crew.muster ||
+    world.station.fires.length > 0 ||
+    crew.residents.some((r) => r.hurt !== null) ||
+    world.station.orders.some((o) => o.kind === "bail");
   for (const r of crew.residents) {
     tickNeeds(world, r, clock);
+    exposure(world, r, events);
     missedMeals(r, clock);
-    if (!r.task || clock.minute % 5 === 0) replan(world, r, clock, events);
-    remarks(world, r, clock, events);
+    if (r.task && routeCut(r, blocksOf(world))) release(world, r);
+    if (!r.task || clock.minute % 5 === 0 || alarm) replan(world, r, clock, events);
+    if (r.hurt === null) remarks(world, r, clock, events);
   }
   catMinute(world, events);
   watch(world, clock, events);

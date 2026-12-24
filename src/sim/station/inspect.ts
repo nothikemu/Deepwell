@@ -8,7 +8,7 @@ import { MEDIUM_NAMES, REPAIR_PARTS, SEGMENT_ITEMS } from "../../content/utiliti
 import { GAS, OUTSIDE, SPECIES } from "../atmosphere/gas";
 import { isCycling } from "../automation/automation";
 import { firstBreak, route } from "../networks/conductors";
-import { ROOMS, roomAt } from "./layout";
+import { ROOMS, roomAt, roomIndex } from "./layout";
 import {
   BANK_CAPACITY,
   devicesOf,
@@ -582,10 +582,13 @@ export function alerts(state: StationState): Alert[] {
       for (let x = room.x0; x <= room.x1; x += 1) flooded += state.water[y * DECK.width + x]!;
     }
     if (flooded > 400) {
+      const drained = state.devices.some(
+        (d) => d.kind === "grate" && roomAt(d.x, d.y) === roomIndex(room.id),
+      );
       list.push({
         id: `water.${room.id}`,
         tone: "warn",
-        text: `Water is pooling in ${room.name === "Aft bay" ? "the aft bay" : room.name}. Check the drain.`,
+        text: `Water is pooling in ${room.name === "Aft bay" ? "the aft bay" : room.name}. ${drained ? "Check the drain." : "Bail it out."}`,
       });
     }
   });

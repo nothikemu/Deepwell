@@ -489,6 +489,7 @@ export async function createGame(root: HTMLElement, restart: () => void): Promis
       reducedMotion: settings.reducedMotion,
       showGrid,
       crew: world.crew,
+      hazards: world.hazards,
       previousCrew: session.paused ? null : session.previousCrew,
       freshNote: freshNote(world),
       sea:

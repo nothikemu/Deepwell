@@ -42,6 +42,7 @@ import {
   searchRecipes,
   type Tool,
 } from "./planning";
+import { forecast, hazardAlerts } from "./hazardPanels";
 import { diveReadout, readout, renderChart, renderPlanner } from "./divePanels";
 import {
   PRIORITY_NAMES,
@@ -564,6 +565,13 @@ export class GameUi implements PanelKit {
         return this.openResident(a as ResidentId);
       case "crew":
         return this.openCrew();
+      case "muster": {
+        const on = !world.crew.muster;
+        if (this.dispatch({ kind: "muster", on })) {
+          this.say(on ? "Muster sounded. Make for the mess." : "All clear.");
+        }
+        return;
+      }
       case "priority": {
         const job = a as JobKind;
         const level = (world.crew.priorities[job] + 1) % PRIORITY_NAMES.length;
@@ -976,6 +984,9 @@ export class GameUi implements PanelKit {
       case "repair":
         if (segment && this.dispatch({ kind: "repair", segment: segment.id })) this.close();
         return;
+      case "service":
+        if (this.dispatch({ kind: "service", device: target })) this.close();
+        return;
       case "dismantle":
         if (device && !this.panel.confirm) {
           this.panel.confirm = true;
@@ -1310,7 +1321,12 @@ export class GameUi implements PanelKit {
         break;
       }
       case "planner":
-        renderPlanner(this, panel, this.session.world.dive);
+        renderPlanner(
+          this,
+          panel,
+          this.session.world.dive,
+          this.session.world.hazards.storm?.blowing,
+        );
         break;
       case "chart":
         renderChart(this, panel, this.session.world.dive);
@@ -1639,6 +1655,12 @@ export class GameUi implements PanelKit {
         return `Note the ${getItem(focus.item).name}`;
       case "net":
         return `Net a ${getItem(focus.item).name}`;
+      case "bait":
+        return `Throw the crab a ${getItem(focus.item).name}`;
+      case "hoard":
+        return "Take what the crab gathered";
+      case "rival":
+        return "Hail the Tern's diver";
     }
   }
 
@@ -1680,13 +1702,15 @@ export class GameUi implements PanelKit {
           (banks.reduce((sum, b) => sum + b.charge, 0) * 100) / (banks.length * BANK_CAPACITY),
         )
       : null;
-    const warnings = alerts(world.station).slice(0, 2);
+    const warnings = [...hazardAlerts(world), ...alerts(world.station)].slice(0, 3);
+    const weather = forecast(world);
     const key = [
       room?.name,
       room && (room.oxygen / 10).toFixed(1),
       room?.poor,
       charge,
       this.overlayMode,
+      weather,
       warnings.map((w) => w.text).join(),
     ].join("|");
     if (key !== this.statusKey) {
@@ -1704,6 +1728,7 @@ export class GameUi implements PanelKit {
       }
       if (charge !== null)
         readout.append(el("span", charge < 10 ? "power warn" : "power", `⚡ ${charge}%`));
+      if (weather) readout.append(el("span", "power warn", weather));
       if (this.overlayMode !== "off") {
         readout.append(el("span", "tag", `Overlay: ${OVERLAY_NAMES[this.overlayMode]}`));
       }
@@ -1771,8 +1796,15 @@ export class GameUi implements PanelKit {
         return "Read the station log";
       case "resident": {
         const who = fixture.id.slice("resident.".length) as ResidentId;
-        return `Talk with ${residentSpec(who).name}`;
+        const down = world.crew.residents.find((r) => r.id === who)?.hurt !== null;
+        return down ? `Help ${residentSpec(who).name} up` : `Talk with ${residentSpec(who).name}`;
       }
+      case "fire":
+        return "Beat out the fire";
+      case "breach":
+        return "Patch the seam";
+      case "bail":
+        return "Bail this out";
       case "cat":
         return "Stroke Bean";
       case "mount":
@@ -1787,7 +1819,8 @@ export class GameUi implements PanelKit {
       case "bench":
         return "Use the workbench";
       case "door":
-        return station.doors[fixture.id] ? "Let the door close" : "Latch the door open";
+        if (station.sealed[fixture.id]) return "Unwedge the door";
+        return station.doors[fixture.id] ? "Wedge the door shut" : "Latch the door open";
       case "lever": {
         const vent = station.devices.find((d) => d.id === fixture.device);
         return vent?.kind === "vent" && vent.open ? "Shut the floor vent" : "Open the floor vent";

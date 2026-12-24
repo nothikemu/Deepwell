@@ -34,7 +34,17 @@ import {
 import { createCrew, type CrewState } from "./crew/state";
 import { crewDawn, crewMinute, crewMove, type CrewEvent } from "./crew/step";
 import { shine } from "./crew/garden";
+import { clockOf } from "./crew/planner";
 import { buildDeckGrid } from "./grid/buildGrid";
+import { RIVAL } from "../content/hazards";
+import { DOORS } from "../content/station";
+import { fishOf } from "../content/sea";
+import { help, type HazardEvent } from "./hazard/events";
+import { decide } from "./hazard/log";
+import { createHazards, type HazardState } from "./hazard/state";
+import { hazardMinute } from "./hazard/step";
+import { terrainFor } from "./dive/terrain";
+import { roomAt, roomIndex } from "./station/layout";
 import type { Grid } from "./grid/Grid";
 import { focusTarget, reachable } from "./interaction/interaction";
 import {
@@ -56,14 +66,24 @@ import {
   type MoveIntent,
 } from "./motion/motion";
 import { createStation, type StationState } from "./station/state";
-import { environmentStep, type Actor, type StationEvent, type StepContext } from "./station/step";
+import {
+  environmentStep,
+  tideRunning,
+  type Actor,
+  type StationEvent,
+  type StepContext,
+} from "./station/step";
 import {
   advanceWork,
   cancelOrder,
+  queueBail,
   queueBuild,
   queueDismantle,
+  queueDouse,
+  queuePatch,
   queueRepair,
   queueRotate,
+  queueService,
   startCraft,
   stationFixtureId,
   stationTargets,
@@ -120,7 +140,14 @@ export const IDLE_INPUT: Readonly<TickInput> = Object.freeze({
 export type DeviceId = "lamp" | "beacon" | "handLamp";
 
 export type RejectKey =
-  RejectReason | WorkReason | "too_far" | "locked" | "nothing_here" | "not_carried" | "no_room";
+  | RejectReason
+  | WorkReason
+  | "too_far"
+  | "locked"
+  | "nothing_here"
+  | "not_carried"
+  | "no_room"
+  | "storm";
 
 export type WorldEvent =
   | MotionEvent
@@ -137,6 +164,7 @@ export type WorldEvent =
   | { type: "salvage_caught"; item: ItemId }
   | DiveEvent
   | CrewEvent
+  | HazardEvent
   | { type: "planner_opened" }
   | { type: "talk_opened"; who: ResidentId }
   | { type: "bed_opened"; bed: number }
@@ -162,6 +190,7 @@ export interface World {
   devices: Record<DeviceId, boolean>;
   station: StationState;
   crew: CrewState;
+  hazards: HazardState;
   focusId: string | null;
 }
 
@@ -199,13 +228,47 @@ export function createWorld(deck: DeckPlan = DECK, seed = 6): World {
     devices: { lamp: false, beacon: true, handLamp: false },
     station: createStation(deck.width * deck.height),
     crew: createCrew(),
+    hazards: createHazards(),
     focusId: null,
   };
 }
 
 /** Everything that can be walked up to, fixed or built. */
 export function worldTargets(world: World): FixtureSpec[] {
-  return [...world.deck.fixtures, ...stationTargets(world.station), ...crewTargets(world)];
+  return [
+    ...world.deck.fixtures,
+    ...stationTargets(world.station),
+    ...crewTargets(world),
+    ...troubleTargets(world),
+  ];
+}
+
+/** Fires, open seams and the puddle you're standing in: things worth walking up to. */
+function troubleTargets(world: World): FixtureSpec[] {
+  const { fires, breaches } = world.station;
+  const list: FixtureSpec[] = fires.map((f) => ({
+    id: `fire.${f.id}`,
+    kind: "fire",
+    column: f.x,
+    floorRow: f.y + 1,
+    priority: 30,
+  }));
+  for (const b of breaches) {
+    list.push({
+      id: `breach.${b.id}`,
+      kind: "breach",
+      column: b.x,
+      floorRow: b.y + 1,
+      priority: 24,
+    });
+  }
+  const { x, y, mode } = workerOf(world);
+  const column = Math.floor(x);
+  const depth = world.station.water[(Math.floor(y) - 1) * world.deck.width + column] ?? 0;
+  if (mode === "ground" && depth > 60 && !breaches.some((b) => Math.abs(b.x - column) < 3)) {
+    list.push({ id: "bail", kind: "bail", column: x - 0.5, floorRow: Math.floor(y) });
+  }
+  return list;
 }
 
 export function workerOf(world: World): Worker {
@@ -234,7 +297,12 @@ function operate(world: World, target: FixtureSpec): WorldEvent {
     return { type: "operated", target: target.id, on };
   };
   if (target.kind === "door") {
-    station.doors = { ...station.doors, [target.id]: !station.doors[target.id] };
+    // Latched open, then wedged shut, then back to swinging by itself.
+    const sealed = station.sealed[target.id] ?? false;
+    const latched = station.doors[target.id] ?? false;
+    station.sealed = { ...station.sealed, [target.id]: latched };
+    station.doors = { ...station.doors, [target.id]: !latched && !sealed };
+    if (latched) sealDecision(world, target.id);
     return operated(station.doors[target.id]!);
   }
   if (target.kind === "lever") {
@@ -259,6 +327,22 @@ function operate(world: World, target: FixtureSpec): WorldEvent {
   return { type: "rejected", reason: "nothing_here" };
 }
 
+/** Wedging a door is a decision about whatever is going on behind it. */
+function sealDecision(world: World, doorId: string): void {
+  const door = DOORS.find((d) => d.id === doorId);
+  if (!door) return;
+  const rooms = door.rooms.map(roomIndex);
+  const now = clockOf(world).now;
+  for (const fire of world.station.fires) {
+    if (rooms.includes(roomAt(fire.x, fire.y)))
+      decide(world.hazards, `fire:${fire.id}`, now, "Wedged the bulkhead door shut.");
+  }
+  for (const breach of world.station.breaches) {
+    if (rooms.includes(roomAt(breach.x, breach.y)))
+      decide(world.hazards, `breach:${breach.id}`, now, "Wedged the bulkhead door shut.");
+  }
+}
+
 function interact(world: World, target: FixtureSpec | undefined): WorldEvent[] {
   if (!target) return [{ type: "rejected", reason: "nothing_here" }];
   if (!reachable(target, world.grid, world.motion)) {
@@ -266,6 +350,12 @@ function interact(world: World, target: FixtureSpec | undefined): WorldEvent[] {
   }
   if (target.kind === "resident") {
     const who = target.id.slice("resident.".length) as ResidentId;
+    const r = world.crew.residents.find((o) => o.id === who)!;
+    if (r.hurt !== null) {
+      const events: WorldEvent[] = [];
+      help(world, r, events);
+      return events;
+    }
     return [...talkTo(world, who), { type: "talk_opened", who }];
   }
   if (target.kind === "cat") return petCat(world);
@@ -314,6 +404,24 @@ function use(world: World, target: FixtureSpec): WorldEvent {
       return { type: "tank_opened" };
     case "radio":
       return { type: "log_opened" };
+    case "fire": {
+      const id = target.id.slice("fire.".length);
+      const plan = queueDouse(world.station, id);
+      return plan.ok || plan.reason === "busy"
+        ? { type: "order_queued" }
+        : planned(plan, target.id);
+    }
+    case "breach":
+      return planned(
+        queuePatch(world.station, world.inventory, target.id.slice("breach.".length)),
+        target.id,
+        "I445",
+      );
+    case "bail":
+      return planned(
+        queueBail(world.station, Math.floor(target.column + 0.5), target.floorRow),
+        target.id,
+      );
     case "door":
     case "lever":
     case "machine":
@@ -355,9 +463,10 @@ function crewActors(world: World): Actor[] {
 export function stepContext(world: World): StepContext {
   const others = crewActors(world);
   const lampSwitch = world.devices.lamp;
-  if (world.place !== "rig") return { player: AWAY, others, lampSwitch };
+  const extra = { seed: world.seed, storm: world.hazards.storm?.blowing ?? false };
+  if (world.place !== "rig") return { player: AWAY, others, lampSwitch, ...extra };
   const { x, y, mode } = workerOf(world);
-  return { player: { x, y, mode }, others, lampSwitch };
+  return { player: { x, y, mode }, others, lampSwitch, ...extra };
 }
 
 /** Loose water at the figure's feet, about a third of a cell, slows walking. */
@@ -385,7 +494,7 @@ export function advanceOffscreen(world: World, minutes: number): WorldEvent[] {
     }
     const calendar = world.calendar.advanceMinute();
     events.push(...calendar);
-    events.push(...crewMinute(world));
+    events.push(...crewMinute(world), ...hazardMinute(world));
     if (calendar.some((e) => e.type === "phase_changed" && e.phase === "dawn"))
       events.push(...dawn(world));
   }
@@ -401,21 +510,68 @@ function rescue(world: World, reason: "air" | "pressure" | "called"): WorldEvent
   const events: WorldEvent[] = [{ type: "rescued", reason }];
   if (world.dive.caches.length > before) events.push({ type: "cache_left" });
   surface(world);
+  // Nothing new is sent your way for a couple of hours after a rescue.
+  world.hazards.quietUntil = clockOf(world).now + RESCUE_MINUTES + 120;
   events.push(...advanceOffscreen(world, RESCUE_MINUTES));
   return events;
 }
 
+/** Where the rival's diver is working, when they're out. */
+function visitorSpot(world: World): { x: number; y: number; met: boolean } | null {
+  const rival = world.hazards.rival;
+  if (!rival) return null;
+  const items = fishOf(rival.region);
+  const school = terrainFor(world.seed).layout.schools.find((s) => s.item === items[0]);
+  return school ? { x: school.x + 2, y: school.y, met: rival.met } : null;
+}
+
 function stepSea(world: World, input: TickInput): WorldEvent[] {
   const events: WorldEvent[] = [];
-  const result = stepDive(world.dive, world.inventory, input, world.tick);
+  world.dive.visitor = visitorSpot(world);
+  const result = stepDive(world.dive, world.inventory, input, world.tick, {
+    slack: !tideRunning(world.station.step),
+    lit: world.devices.handLamp,
+  });
   world.inventory = result.inventory;
   events.push(...result.events);
+  const rival = world.hazards.rival;
+  if (rival && result.events.some((e) => e.type === "rival_hailed")) {
+    rival.met = true;
+    decide(world.hazards, rival.key, clockOf(world).now, "Hailed their diver and traded a nod.");
+    world.inventory = giveItems(world.inventory, RIVAL.gift, 1, ["pack"]) ?? world.inventory;
+  }
   if (world.devices.handLamp && !carriesHandLamp(world)) events.push(toggle(world, "handLamp"));
   if (result.outcome === "surfaced") {
     surface(world);
     events.push({ type: "surfaced" });
   } else if (result.outcome) events.push(...rescue(world, result.outcome));
   return events;
+}
+
+/** A wedged door, or a fire, stops the figure like a wall. Anyone already inside can get out. */
+function barStop(world: World, before: MotionState): void {
+  const half = (TILE_SUB * 5) / 16;
+  const bars = [
+    ...DOORS.filter((d) => world.station.sealed[d.id]).map((d) => ({
+      row: d.floorRow,
+      from: d.column * TILE_SUB,
+      to: d.column * TILE_SUB,
+    })),
+    ...world.station.fires.map((f) => ({
+      row: f.y + 1,
+      from: (f.x + 0.25) * TILE_SUB,
+      to: (f.x + 0.75) * TILE_SUB,
+    })),
+  ];
+  for (const bar of bars) {
+    const { x, y } = world.motion;
+    if (y !== bar.row * TILE_SUB) continue;
+    if (before.x <= bar.from - half && x > bar.from - half) {
+      world.motion = { ...world.motion, x: bar.from - half, vx: 0 };
+    } else if (before.x >= bar.to + half && x < bar.to + half) {
+      world.motion = { ...world.motion, x: bar.to + half, vx: 0 };
+    }
+  }
 }
 
 /** One environment step, with daylight falling on the beds. */
@@ -438,7 +594,8 @@ export function stepWorld(world: World, input: TickInput): WorldEvent[] {
 
   const calendar = world.calendar.onTick(world.tick);
   events.push(...calendar);
-  if (world.tick % TICKS_PER_MINUTE === 0) events.push(...crewMinute(world));
+  if (world.tick % TICKS_PER_MINUTE === 0)
+    events.push(...crewMinute(world), ...hazardMinute(world));
   if (calendar.some((e) => e.type === "phase_changed" && e.phase === "dawn"))
     events.push(...dawn(world));
   return events;
@@ -447,6 +604,7 @@ export function stepWorld(world: World, input: TickInput): WorldEvent[] {
 /** The figure on the rig: walking, interacting and working. */
 function stepRig(world: World, input: TickInput): WorldEvent[] {
   const events: WorldEvent[] = [];
+  const before = world.motion;
   const moved = stepMotion(
     world.motion,
     { ...input, wading: standingInWater(world) },
@@ -454,6 +612,7 @@ function stepRig(world: World, input: TickInput): WorldEvent[] {
     world.deck.ladders,
   );
   world.motion = moved.state;
+  barStop(world, before);
   events.push(...moved.events);
 
   const targets = worldTargets(world);
@@ -491,6 +650,8 @@ export type StationCommand =
   | { kind: "setRule"; device: string; low: number; high: number }
   /** Environment steps a fan waits before it obeys a change. */
   | { kind: "setDelay"; device: string; delay: number }
+  /** Queue grease or cloth for a worn machine. */
+  | { kind: "service"; device: string }
   | { kind: "operate"; target: string };
 
 export type DiveCommand = { kind: "dive" } | { kind: "rescue" };
@@ -580,6 +741,8 @@ function applyStation(world: World, command: StationCommand): ApplyResult {
     case "cancelOrder":
       cancelOrder(station, command.order);
       return accept();
+    case "service":
+      return queued(queueService(station, world.inventory, command.device), "I063");
     case "craft": {
       if (!inReach(world, stationFixtureId(command.station))) return refuse("too_far");
       const result = startCraft(station, world.inventory, command.station, command.output);
@@ -649,6 +812,7 @@ export function applyCommand(world: World, command: WorldCommand): ApplyResult {
   }
   if (command.kind === "dive") {
     if (world.place !== "rig" || !inReach(world, DIVE_GATE)) return refuse("too_far");
+    if (world.hazards.storm?.blowing) return refuse("storm");
     startDive(world.dive, world.inventory);
     world.place = "sea";
     return accept({ type: "dived" });

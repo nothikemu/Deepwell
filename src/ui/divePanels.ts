@@ -46,7 +46,12 @@ function toolLines(inventory: InventoryState, gear: Gear): [string, string][] {
   ];
 }
 
-export function renderPlanner(kit: PanelKit, panel: HTMLElement, dive: DiveState): void {
+export function renderPlanner(
+  kit: PanelKit,
+  panel: HTMLElement,
+  dive: DiveState,
+  squall = false,
+): void {
   panel.classList.add("planner");
   const gear = gearOf(kit.inventory);
   const suit = gear.suit;
@@ -75,6 +80,7 @@ export function renderPlanner(kit: PanelKit, panel: HTMLElement, dive: DiveState
     );
   }
   panel.append(list);
+  if (squall) panel.append(el("p", "status bad", "A squall is on. No diving until it passes."));
 
   const known = dive.journal.regions;
   const fields = el("div", "fields");

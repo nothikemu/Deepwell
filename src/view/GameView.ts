@@ -13,7 +13,7 @@ import { CellFlag, type Grid } from "../sim/grid/Grid";
 import type { MotionState } from "../sim/motion/motion";
 import type { StationState } from "../sim/station/state";
 import { TICKS_PER_MINUTE } from "../sim/calendar";
-import { daylight } from "./daylight";
+import { overcast, daylight } from "./daylight";
 import { followCamera, snapCamera, type CameraState } from "./follow";
 import { disposeGeometries } from "./geo";
 import { Materials } from "./materials";
@@ -30,6 +30,8 @@ import { NearCables } from "./scene/cables";
 import type { Mark, Overlay, Trace } from "./marks";
 import type { CrewState } from "../sim/crew/state";
 import { CrewScene } from "./scene/crew";
+import { Perils } from "./scene/perils";
+import type { HazardState } from "../sim/hazard/state";
 import { Machines } from "./scene/machines";
 import { Station } from "./scene/station";
 import { BeaconBeam, LampCone, SeaMist, SunShafts } from "./fx/volumetrics";
@@ -67,6 +69,7 @@ export interface ViewFrame {
   reducedMotion: boolean;
   showGrid: boolean;
   crew: CrewState;
+  hazards: HazardState;
   previousCrew: Record<string, { x: number; y: number }> | null;
   freshNote: boolean;
   /** Set while diving: the sea is drawn instead of the rig. */
@@ -155,6 +158,8 @@ export class GameView {
   private readonly cables: NearCables;
   private readonly machines: Machines;
   private readonly crew: CrewScene;
+  private readonly perils: Perils;
+  private gloom = 0;
   private targets: readonly FixtureSpec[] = DECK.fixtures;
   private readonly envMap: THREE.Texture;
   private cameraState: CameraState | null = null;
@@ -194,11 +199,13 @@ export class GameView {
     this.cables = new NearCables(this.mats);
     this.machines = new Machines(this.mats);
     this.crew = new CrewScene(this.mats);
+    this.perils = new Perils(this.mats);
 
     this.scene.add(
       this.station.root,
       this.machines.root,
       this.crew.root,
+      this.perils.root,
       this.watchkeeper.root,
       this.lights.group,
       this.lampCone.group,
@@ -335,8 +342,13 @@ export class GameView {
     const calm = frame.reducedMotion;
     const sway = calm ? time * 0.2 : time;
     const minute = frame.minute + (frame.tick % TICKS_PER_MINUTE) / TICKS_PER_MINUTE;
-    const light = daylight(minute);
-    this.renderer.toneMappingExposure = light.exposure;
+    // Cloud builds as a squall comes on and clears after it.
+    const storm = frame.hazards.storm;
+    const wanted = storm?.blowing ? 1 : storm?.warned ? 0.55 : 0;
+    this.gloom += (wanted - this.gloom) * Math.min(1, dt * 0.8);
+    const flash = storm?.blowing && !frame.reducedMotion && time % 7.3 < 0.12 ? 0.9 : 0;
+    const light = overcast(daylight(minute), this.gloom);
+    this.renderer.toneMappingExposure = light.exposure + flash;
     this.scene.environmentIntensity = 0.18 + light.ambientIntensity * 0.22;
 
     if (frame.reached) this.reach = REACH_SECONDS;
@@ -388,6 +400,13 @@ export class GameView {
       freshNote: frame.freshNote,
       time,
       dt,
+      reducedMotion: frame.reducedMotion,
+    });
+    this.perils.update({
+      station: frame.station,
+      hazards: frame.hazards,
+      focus,
+      time,
       reducedMotion: frame.reducedMotion,
     });
     this.station.update({

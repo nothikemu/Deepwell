@@ -390,7 +390,7 @@ export class CrewScene {
       const x = subToPx(lerp(before.x, r.x, alpha)) / TILE_PX;
       const y = -subToPx(lerp(before.y, r.y, alpha)) / TILE_PX;
       const asleep = r.pose === "sleep";
-      figure.root.position.set(x, y, asleep ? -2.15 : -0.35);
+      figure.root.position.set(x, y, asleep && r.hurt === null ? -2.15 : -0.35);
       figure.update({
         mode: r.pose === "climb" ? "ladder" : "ground",
         vx: r.pose === "walk" ? r.facing * 80 : 0,
@@ -405,7 +405,11 @@ export class CrewScene {
         dt,
         action: actionFor(r, time + id.length * 1.7),
       });
-      if (asleep) {
+      if (r.hurt !== null) {
+        // Down where they fell.
+        figure.root.position.set(x + 0.8, y + 0.32, -0.35);
+        figure.root.rotation.set(0, 0, Math.PI / 2);
+      } else if (asleep) {
         // Lie along the mattress, head on the pillow at the left end.
         const bed = BEDS.find((b) => b.id === RESIDENTS.find((s) => s.id === id)!.bed)!;
         figure.root.position.set(bed.spot.column + 1.55, HAB + (bed.level ? 2.38 : 0.88), -2.15);

@@ -49,8 +49,13 @@ export function createBot(session = new Session({ record: true }), minutes = 2) 
 }
 
 /** Replay a recorded run through a frame schedule, stopping exactly on its last tick. */
-export function replay(source: Session, frameSeconds: (frame: number) => number): Session {
+export function replay(
+  source: Session,
+  frameSeconds: (frame: number) => number,
+  setup: (session: Session) => void = () => {},
+): Session {
   const copy = new Session();
+  setup(copy);
   for (const record of source.log.commands) copy.schedule(record);
   const total = source.world.tick;
   // A single frame runs at most eight steps, so finish the tail one tick at a time.

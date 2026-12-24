@@ -2,9 +2,9 @@
 
 ## Waiting on the owner
 
-- [ ] Play M1 to M4 on real hardware with a keyboard and a physical controller; note frame rate
-      from the F3 view, whether the sounds play, how diving feels and whether the crew read as
-      people.
+- [ ] Play M1 to M5 on real hardware with a keyboard and a physical controller; note frame rate
+      from the F3 view, whether the sounds play, how diving feels, whether the crew read as people
+      and whether trouble feels fair.
 - [ ] Decide whether the full brief belongs in this public repository (as `docs/BRIEF.md`) or
       the repository becomes private.
 - [ ] Check the title before public use ("RigBottom" listing unverified).
@@ -48,12 +48,28 @@
 - Unattended, meals thin out after about nine days. Netting, the tank and planting keep it going.
 - One person pedals for much of most days until the tide wheel turns.
 
+## Known limits (M5)
+
+- One animal in one place. No injuries to the watchkeeper beyond lost air.
+- The director knows storms and the rival only; none of the §14 incident cards yet.
+- Difficulty settings (Harbor, Watch, Blackwater) wait for M7.
+- Fire spreads only between listed fuel spots; no structural collapse or gas explosions.
+- Storms damage seams and cables, not roofs, lamps or the tank.
+- Balance is untested by a person: storm frequency, wear rate and breach speed are first guesses.
+
 ## Deferred by the brief
 
-- M5: hazards, fire, damage, injury. M6: Port Remnant. M7: saves and full settings. M8: polish,
-  packaging.
+- M6: Port Remnant. M7: saves and full settings, bosses. M8: polish, packaging.
 
 ## Verification evidence (2026-12-24, cloud container, Ubuntu 24.04, Chromium, SwiftShader)
+
+M5:
+
+- `npm run check`: typecheck, lint, format, 306 unit and replay tests, production build.
+- `npm run test:browser`: 18 tests, adding the muster and a wedged door.
+- The M5 gate tests: bank drowned then dried, a sealed fire, a cut evacuation route, a rescue that
+  waits for a way through, four squall days with the aft bay shut, worn fan and drill, a rival and
+  the crab. A storm and fire replayed at two frame rates.
 
 M4:
 

@@ -138,6 +138,22 @@ export interface Tide extends Base {
 export type Device = Bank | Dynamo | Fan | Lamp | Gauge | Tank | Fixed | Vent | Bench | Tide;
 export type CraftStation = "press" | "bench" | "kiln" | "precision";
 
+export interface Breach {
+  /** The seam that gave. */
+  id: string;
+  x: number;
+  y: number;
+}
+
+export interface Fire {
+  /** The fuel spot that caught. */
+  id: string;
+  x: number;
+  y: number;
+  fuel: number;
+  age: number;
+}
+
 export type Order = {
   id: number;
   /** Top left cell of the job. */
@@ -153,6 +169,10 @@ export type Order = {
 } & (
   | { kind: "repair"; segment: number }
   | { kind: "build"; item: ItemId; rotation: number }
+  | { kind: "douse"; fire: string }
+  | { kind: "patch"; breach: string; item: ItemId }
+  | { kind: "bail" }
+  | { kind: "service"; device: string; item: ItemId }
   | { kind: "dismantle" | "rotate"; segment: number | null; device: string | null }
 );
 
@@ -173,6 +193,13 @@ export interface Ledger {
   waterOverboard: number;
   waterUsed: number;
   waterRain: number;
+  /** Sea water through breaches, and what was bailed out or dried off. */
+  waterSea: number;
+  waterBailed: number;
+  waterDried: number;
+  /** Oxygen turned into carrier by fire. */
+  burned: number;
+  heatFire: number;
   /** Thermal energy from machines, from outdoors through walls and carried by moving air. */
   heatMachines: number;
   heatAmbient: number;
@@ -202,6 +229,14 @@ export interface StationState {
   /** Galley and radio equipment the crew is using this tick. */
   running: { range: boolean; aerator: boolean; radio: boolean };
   orders: Order[];
+  breaches: Breach[];
+  fires: Fire[];
+  /** Wear on running machines; a machine not listed is as new. */
+  condition: Record<string, number>;
+  /** Doors wedged shut against trouble. */
+  sealed: Record<string, boolean>;
+  /** Machines stopped by water or wear on the last step. */
+  disabled: string[];
   nextId: number;
   /** Bumped whenever anything is laid, removed or switched. */
   revision: number;
@@ -349,6 +384,11 @@ export function createStation(deckCells: number): StationState {
       gasOut: Array<number>(SPECIES).fill(0),
       seeped: Array<number>(SPECIES).fill(0),
       breathed: 0,
+      waterSea: 0,
+      waterBailed: 0,
+      waterDried: 0,
+      burned: 0,
+      heatFire: 0,
       powerGenerated: 0,
       powerUsed: 0,
       powerCurtailed: 0,
@@ -367,6 +407,11 @@ export function createStation(deckCells: number): StationState {
     attending: null,
     running: { range: false, aerator: false, radio: false },
     orders: [],
+    breaches: [],
+    fires: [],
+    condition: {},
+    sealed: {},
+    disabled: [],
     nextId,
     revision: 0,
   };

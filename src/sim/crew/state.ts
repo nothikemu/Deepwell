@@ -32,7 +32,10 @@ export type TaskKind =
   | "anchor"
   | "habit"
   | "chat"
-  | "rest";
+  | "rest"
+  | "flee"
+  | "muster"
+  | "rescue";
 
 export interface Task {
   kind: TaskKind;
@@ -111,6 +114,12 @@ export interface Resident {
   discomfort: "air" | "wet" | "dark" | null;
   /** Why the last direct order couldn't be followed. */
   refused: string | null;
+  /** Minute they went down, until someone gets to them. */
+  hurt: number | null;
+  /** Minutes spent somewhere dangerous; too many and they go down. */
+  exposure: number;
+  /** Resting up after a rescue until this minute. */
+  mendingUntil: number;
   /** The meal windows already eaten, as day times four plus window. */
   ate: number[];
   saidTick: number;
@@ -187,6 +196,8 @@ export interface CrewState {
   /** Absolute minute until which a break may not be interrupted. */
   protected: Partial<Record<ResidentId, number>>;
   blockedLadders: string[];
+  /** Everyone to shelter until the all clear. */
+  muster: boolean;
   counter: Portion[];
   cooking: CookJob | null;
   lastDish: ItemId | null;
@@ -247,6 +258,9 @@ function createResident(id: ResidentId): Resident {
     greeted: -10_000,
     discomfort: null,
     refused: null,
+    hurt: null,
+    exposure: 0,
+    mendingUntil: 0,
     ate: [],
     saidTick: -100_000,
     said: {},
@@ -262,6 +276,7 @@ export function createCrew(): CrewState {
     assigned: {},
     protected: {},
     blockedLadders: [],
+    muster: false,
     counter: [],
     cooking: null,
     lastDish: null,

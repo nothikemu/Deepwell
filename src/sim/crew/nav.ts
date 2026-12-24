@@ -31,8 +31,29 @@ function nodes(blocked: readonly string[]): Node[] {
     .flatMap((l) => l.stations.map((row) => ({ column: l.column, row, ladder: l.id })));
 }
 
+/** A stretch of floor that can't be walked through, such as a fire or a sealed door. */
+export interface Span {
+  row: number;
+  from: number;
+  to: number;
+}
+
 /** The shortest way, or null when there is none. */
-export function findRoute(from: Spot, to: Spot, blocked: readonly string[] = []): Leg[] | null {
+export function findRoute(
+  from: Spot,
+  to: Spot,
+  blocked: readonly string[] = [],
+  spans: readonly Span[] = [],
+): Leg[] | null {
+  // Anyone already inside a stretch may still walk out of it.
+  const barred = (a: Node, b: Node) =>
+    spans.some(
+      (s) =>
+        s.row === a.row &&
+        Math.max(a.column, b.column) > s.from &&
+        Math.min(a.column, b.column) < s.to &&
+        !(a.column >= s.from && a.column <= s.to),
+    );
   if (!onFloor(from) || !onFloor(to)) return null;
   const all: Node[] = [
     { column: from.column, row: from.floorRow, ladder: null },
@@ -55,7 +76,7 @@ export function findRoute(from: Spot, to: Spot, blocked: readonly string[] = [])
     all.forEach((b, i) => {
       if (done[i]) return;
       let step = Infinity;
-      if (a.row === b.row) step = Math.abs(a.column - b.column);
+      if (a.row === b.row) step = barred(a, b) ? Infinity : Math.abs(a.column - b.column);
       else if (a.ladder !== null && a.ladder === b.ladder)
         step = Math.abs(a.row - b.row) * CLIMB_COST;
       if (cost[best]! + step < cost[i]!) {

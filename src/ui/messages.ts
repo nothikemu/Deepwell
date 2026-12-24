@@ -23,6 +23,7 @@ export const REJECTIONS: Record<RejectKey, string> = {
   cannot_build: "That can't go there.",
   occupied: "Something is already in the way.",
   no_room: "Your pack is full. Free a slot first.",
+  storm: "No descent while the squall is on. Wait it out.",
 };
 
 /** "2 Linen Patches", "1 Plate Offcut". */
@@ -87,6 +88,20 @@ export function captionFor(event: WorldEvent): string | null {
       return event.count > 0 ? `Recovered ${countOf(event.count, "find")} from your bundle.` : null;
     case "trace_found":
       return `Archive trace: ${getItem(event.item).name}.`;
+    case "alarm":
+      return event.text;
+    case "tool_broken":
+      return `Your ${getItem(event.item).name} gave out. The loan pick still works.`;
+    case "creature_warning":
+      return "The warden crab raises its claws.";
+    case "creature_hit":
+      return "It caught you. Air lost.";
+    case "bait_dropped":
+      return "The crab goes for the bait.";
+    case "hoard_taken":
+      return "You take what the crab had gathered.";
+    case "rival_hailed":
+      return "Their diver nods and passes you a Dry Patch.";
     case "bark":
       return event.speaker === "Bean" ? event.text : `${event.speaker}: “${event.text}”`;
     case "cooked":
@@ -150,6 +165,10 @@ export function captionFor(event: WorldEvent): string | null {
         build: "Fitted.",
         dismantle: "Taken down and packed.",
         rotate: "Turned.",
+        douse: "Out.",
+        patch: "The seam holds.",
+        bail: "Bailed.",
+        service: "Running sweetly again.",
       }[event.kind];
     case "work_blocked":
       return event.reason === "no_part"

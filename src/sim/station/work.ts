@@ -3,6 +3,7 @@
  * until someone stands close enough, and a part is only used up when the job is done.
  */
 import { DECK, type FixtureSpec } from "../../content/deck";
+import { CONDITION, PATCH_PARTS, SERVICE_PARTS } from "../../content/hazards";
 import { getItem, type ItemId } from "../../content/items";
 import { recipeFor, type StationId } from "../../content/recipes";
 import { STATION_FIXTURES, TIDE_MOUNT } from "../../content/station";
@@ -19,6 +20,7 @@ import {
   type Segment,
   type StationState,
 } from "./state";
+import { bail, conditionOf } from "./perils";
 import { leakCell } from "./step";
 
 export interface Worker {
@@ -31,6 +33,10 @@ export interface Worker {
 /** Motion ticks of attended work. */
 export const WORK_TICKS = {
   repair: 180,
+  douse: 180,
+  patch: 180,
+  bail: 150,
+  service: 180,
   segment: 90,
   device: 180,
   dismantle: 120,
@@ -64,10 +70,18 @@ export const atSite = (worker: Worker, centre: number, floorRow: number): boolea
 
 const segmentById = (state: StationState, id: number) => state.segments.find((s) => s.id === id);
 
+/** The best of some interchangeable parts that is in the pack and not already promised. */
+const pickPart = (
+  state: StationState,
+  inventory: InventoryState,
+  parts: readonly ItemId[],
+): ItemId | null => parts.find((item) => spare(state, inventory, item) >= 1) ?? null;
+
 /** Parts already promised to queued orders. */
 export function reserved(state: StationState, item: ItemId): number {
   return state.orders.filter((o) => {
     if (o.kind === "build") return o.item === item;
+    if (o.kind === "patch" || o.kind === "service") return o.item === item;
     if (o.kind !== "repair") return false;
     const segment = segmentById(state, o.segment);
     return segment !== undefined && REPAIR_PARTS[segment.medium] === item;
@@ -179,6 +193,87 @@ export function queueBuild(
   return { ok: true };
 }
 
+/** Stand beside a fire and beat it out; either side will do. */
+export function queueDouse(state: StationState, id: string): Plan {
+  const fire = state.fires.find((f) => f.id === id);
+  if (!fire) return refuse("cannot_build");
+  if (state.orders.some((o) => o.kind === "douse" && o.fire === id)) return refuse("busy");
+  const floorRow = floorRowFor(fire.x, fire.y);
+  if (floorRow === null) return refuse("cannot_build");
+  addOrder(state, {
+    kind: "douse",
+    fire: id,
+    x: fire.x,
+    y: fire.y,
+    centre: fire.x + 0.5,
+    floorRow,
+    total: WORK_TICKS.douse,
+  });
+  return { ok: true };
+}
+
+export function queuePatch(state: StationState, inventory: InventoryState, id: string): Plan {
+  const breach = state.breaches.find((b) => b.id === id);
+  if (!breach) return refuse("not_broken");
+  if (state.orders.some((o) => o.kind === "patch" && o.breach === id)) return refuse("busy");
+  const item = pickPart(state, inventory, PATCH_PARTS);
+  const floorRow = floorRowFor(breach.x, breach.y);
+  if (floorRow === null) return refuse("cannot_build");
+  if (!item) return refuse("missing_parts");
+  addOrder(state, {
+    kind: "patch",
+    breach: id,
+    item,
+    x: breach.x,
+    y: breach.y,
+    centre: breach.x + 0.5,
+    floorRow,
+    total: WORK_TICKS.patch,
+  });
+  return { ok: true };
+}
+
+/** Scoop the water around one column of a floor over the side. */
+export function queueBail(state: StationState, column: number, floorRow: number): Plan {
+  if (roomAt(column, floorRow - 1) < 0) return refuse("cannot_build");
+  if (
+    state.orders.some(
+      (o) => o.kind === "bail" && o.floorRow === floorRow && Math.abs(o.x - column) < 3,
+    )
+  )
+    return refuse("busy");
+  addOrder(state, {
+    kind: "bail",
+    x: column,
+    y: floorRow - 1,
+    centre: column + 0.5,
+    floorRow,
+    total: WORK_TICKS.bail,
+  });
+  return { ok: true };
+}
+
+export function queueService(state: StationState, inventory: InventoryState, id: string): Plan {
+  const d = state.devices.find((o) => o.id === id);
+  if (!d || conditionOf(state, id) >= CONDITION.full - 1000) return refuse("not_broken");
+  if (state.orders.some((o) => o.kind === "service" && o.device === id)) return refuse("busy");
+  const item = pickPart(state, inventory, SERVICE_PARTS);
+  const floorRow = d.kind === "tide" ? 36 : floorRowFor(d.x, d.y);
+  if (floorRow === null) return refuse("cannot_build");
+  if (!item) return refuse("missing_parts");
+  addOrder(state, {
+    kind: "service",
+    device: id,
+    item,
+    x: d.x,
+    y: d.y,
+    centre: d.kind === "tide" ? d.x - 1 : d.x + d.w / 2,
+    floorRow,
+    total: WORK_TICKS.service,
+  });
+  return { ok: true };
+}
+
 export interface Target {
   segment?: number | undefined;
   device?: string | undefined;
@@ -243,12 +338,40 @@ function spill(state: StationState, segment: Segment): void {
 
 type Outcome = { inventory: InventoryState } | { blocked: "no_part" | "no_room" };
 
+const spend = (inventory: InventoryState, item: ItemId) =>
+  takeItems(inventory, [[item, 1]], ["pack"]);
+
 /** Do the finished job, spending its part from the pack. */
 export function completeOrder(
   state: StationState,
   inventory: InventoryState,
   order: Order,
 ): Outcome {
+  if (order.kind === "douse") {
+    state.fires = state.fires.filter((f) => f.id !== order.fire);
+    state.revision += 1;
+    return { inventory };
+  }
+  if (order.kind === "bail") {
+    for (let x = order.x - 1; x <= order.x + 1; x += 1) {
+      if (roomAt(x, order.y) >= 0) bail(state, x, order.y);
+    }
+    return { inventory };
+  }
+  if (order.kind === "patch" || order.kind === "service") {
+    if (order.kind === "patch" && !state.breaches.some((b) => b.id === order.breach))
+      return { inventory };
+    const next = spend(inventory, order.item);
+    if (!next) return { blocked: "no_part" };
+    if (order.kind === "patch") {
+      state.breaches = state.breaches.filter((b) => b.id !== order.breach);
+    } else {
+      const restored = order.item === SERVICE_PARTS[0] ? CONDITION.full : CONDITION.cloth;
+      state.condition[order.device] = Math.max(conditionOf(state, order.device), restored);
+    }
+    state.revision += 1;
+    return { inventory: next };
+  }
   if (order.kind === "repair") {
     const segment = segmentById(state, order.segment);
     if (!segment) return { inventory };
@@ -453,6 +576,10 @@ export interface Activity {
 
 const ORDER_LABELS: Record<Order["kind"], string> = {
   repair: "Mending",
+  douse: "Beating out the fire",
+  patch: "Patching",
+  bail: "Bailing",
+  service: "Servicing",
   build: "Fitting",
   dismantle: "Taking down",
   rotate: "Turning",

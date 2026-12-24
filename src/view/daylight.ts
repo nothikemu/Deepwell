@@ -151,3 +151,29 @@ export function daylight(minute: number): Daylight {
     sunIsMoon: m >= 1170 || m < 300,
   };
 }
+
+const grey = (colour: number, amount: number) => {
+  const r = (colour >> 16) & 255;
+  const g = (colour >> 8) & 255;
+  const b = colour & 255;
+  const level = Math.round((r * 0.3 + g * 0.55 + b * 0.15) * 0.7);
+  const mix = (c: number) => Math.round(c + (level - c) * amount);
+  return (mix(r) << 16) | (mix(g) << 8) | mix(b);
+};
+
+/** The same hour under heavy cloud: flat light, grey sea and no stars. */
+export function overcast(light: Daylight, amount: number): Daylight {
+  if (amount <= 0.001) return light;
+  return {
+    ...light,
+    skyTop: grey(light.skyTop, amount),
+    skyHorizon: grey(light.skyHorizon, amount),
+    sea: grey(light.sea, amount),
+    haze: grey(light.haze, amount),
+    ambientSky: grey(light.ambientSky, amount * 0.8),
+    keyColor: grey(light.keyColor, amount * 0.8),
+    keyIntensity: light.keyIntensity * (1 - 0.7 * amount),
+    windowGlow: Math.max(light.windowGlow, 0.6 * amount),
+    stars: light.stars * (1 - amount),
+  };
+}

@@ -3,6 +3,7 @@
  * lights them with what is left of the day and whatever lamp the diver carries.
  */
 import * as THREE from "three";
+import { Animals } from "./animals";
 import { lampReach, type Suit } from "../../content/gear";
 import { CHUNK, REGIONS, regionIndexAt, SEA_HALF_WIDTH } from "../../content/sea";
 import { chunkKey, terrainFor, type Terrain } from "../../sim/dive/terrain";
@@ -91,6 +92,7 @@ export class DiveScene {
   private features: SeaFeatures | null = null;
   private effects: DiveEffects | null = null;
   private readonly diver: DiverModel;
+  private readonly animals: Animals;
   private readonly chunks = new Map<string, Chunk>();
   private readonly rock: THREE.MeshStandardMaterial;
   private readonly wall: THREE.MeshStandardMaterial;
@@ -112,6 +114,7 @@ export class DiveScene {
     this.scene.environment = environment;
     this.scene.environmentIntensity = 0.12;
     this.diver = new DiverModel(mats);
+    this.animals = new Animals(mats);
     const atlas = mats.textures.get("rockAtlas");
     this.rock = mats.own(
       new THREE.MeshStandardMaterial({
@@ -176,6 +179,7 @@ export class DiveScene {
       this.beam,
       this.beam.target,
       this.diver.root,
+      this.animals.group,
       ...this.warm,
     );
   }
@@ -356,6 +360,7 @@ export class DiveScene {
       lamp.intensity = 3.5;
     });
 
+    this.animals.update(frame.dive, time);
     this.features!.update({
       edits: frame.dive.edits,
       lamp: frame.lamp,

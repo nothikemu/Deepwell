@@ -867,3 +867,11 @@ kbd {
   font-style: italic;
   margin: 0.2em 0;
 }
+
+.log li.warning {
+  color: var(--amber, #f7bf4e);
+}
+
+.log li.recovery {
+  color: var(--teal);
+}

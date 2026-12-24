@@ -66,7 +66,9 @@ export function cursorMark(
 
 const orderSize = (state: StationState, order: Order): [number, number] => {
   if (order.kind === "build") return placeableFor(order.item)?.type === "device" ? [2, 2] : [1, 1];
-  if (order.kind === "repair" || order.segment !== null) return [1, 1];
+  if (order.kind !== "service" && order.kind !== "dismantle" && order.kind !== "rotate")
+    return [1, 1];
+  if (order.kind !== "service" && order.segment !== null) return [1, 1];
   const device = state.devices.find((d) => d.id === order.device);
   return device ? [device.w, device.h] : [1, 1];
 };

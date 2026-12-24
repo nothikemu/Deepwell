@@ -38,6 +38,9 @@ const MARKER_HEIGHT: Record<FixtureKind, number> = {
   brood: 3.6,
   radio: 2.6,
   resident: 2.5,
+  fire: 2.2,
+  breach: 1.8,
+  bail: 1.2,
   cat: 1.3,
 };
 

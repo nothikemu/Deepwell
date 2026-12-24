@@ -28,6 +28,9 @@ never copy it into the game bundle. This short file stays short so it can load e
   generated cells. Keep the guaranteed route cut last.
 - Crew tasks claim what they use through leases; every path that drops a task goes through
   `release`, which returns unused food and water.
+- Physical trouble (fire, breaches, wear, sealed doors) changes station state only through the
+  environment step, with a ledger entry for every gain and loss; each incident is logged as cause,
+  warning, decision, recovery.
 
 ## Commands
 

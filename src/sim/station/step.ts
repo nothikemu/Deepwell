@@ -21,6 +21,7 @@ import {
   type PipeSource,
 } from "../fluids/pipes";
 import { waterStep, WATER_CAPACITY, type WaterNeighbours } from "../fluids/water";
+import { CONDITION } from "../../content/hazards";
 import { connect, type Conductor, type PowerNode } from "../networks/conductors";
 import { allocatePower, type Load, type Store } from "../networks/power";
 import { NEIGHBOURS, shapeSides } from "../networks/sides";
@@ -36,6 +37,7 @@ import {
   roomIndex,
   ROOMS,
 } from "./layout";
+import { burn, conditionOf, flood, swamp, wear, type PerilEvent } from "./perils";
 import {
   BANK_CAPACITY,
   BANK_TRANSFER,
@@ -76,9 +78,13 @@ export interface StepContext {
   /** Everyone else aboard: they open doors and breathe too. */
   others?: readonly Actor[];
   lampSwitch: boolean;
+  /** Seeds what spreads by chance. */
+  seed?: number;
+  /** A squall is blowing outside. */
+  storm?: boolean;
 }
 
-export type StationEvent = { type: "power_changed"; device: string; on: boolean };
+export type StationEvent = { type: "power_changed"; device: string; on: boolean } | PerilEvent;
 
 /** Minimum steps a shed load waits before it may take power again: one calendar minute. */
 const MIN_OFF = 5;
@@ -140,7 +146,7 @@ export function supplyFor(state: StationState, id: string): number {
   if (!network) return 0;
   let parts = 0;
   for (const d of state.devices) {
-    if (!network.nodes.includes(d.id)) continue;
+    if (!network.nodes.includes(d.id) || state.disabled.includes(d.id)) continue;
     if (d.kind === "bank") parts += Math.min(BANK_TRANSFER, d.charge);
     if (d.kind === "dynamo" && (d.pedalled || d.assisted)) parts += DYNAMO_OUTPUT;
     if (d.kind === "tide" && d.turning) parts += TIDE_OUTPUT;
@@ -159,10 +165,11 @@ export function openings(state: StationState, ctx: StepContext) {
   const actors = [ctx.player, ...(ctx.others ?? [])];
   const doors = DOORS.filter(
     (d) =>
-      state.doors[d.id] ||
-      actors.some(
-        (a) => a.mode !== "ladder" && a.y === d.floorRow && Math.abs(a.x - d.column) < 1.25,
-      ),
+      !state.sealed[d.id] &&
+      (state.doors[d.id] ||
+        actors.some(
+          (a) => a.mode !== "ladder" && a.y === d.floorRow && Math.abs(a.x - d.column) < 1.25,
+        )),
   ).map((d) => d.id);
   const open = hatches()
     .filter((h) =>
@@ -230,6 +237,7 @@ const BENCHES = new Set<Device["kind"]>(["kiln", "precision", "range", "aerator"
 
 function power(state: StationState, ctx: StepContext, events: StationEvent[]): void {
   const fans = devicesOf(state, "fan");
+  const stopped = new Set(state.disabled);
   // Decided before allocation, so a jammed fan never claims supply it cannot use.
   for (const fan of fans) fan.blocked = isBlocked(state, fan);
   const lamps = devicesOf(state, "lamp");
@@ -238,6 +246,7 @@ function power(state: StationState, ctx: StepContext, events: StationEvent[]): v
   const benches = state.devices.filter((d): d is Bench => BENCHES.has(d.kind));
   const consumers: Consumer[] = [...fans, ...lamps, ...benches];
   const asking = (d: Consumer) => {
+    if (stopped.has(d.id)) return false;
     if (d.kind === "fan") return d.controller.output && !d.blocked;
     if (d.kind === "lamp") return d.wanted;
     if (d.kind === "range" || d.kind === "aerator" || d.kind === "radio") {
@@ -259,7 +268,7 @@ function power(state: StationState, ctx: StepContext, events: StationEvent[]): v
         since: d.since,
       }));
     const stores: Store[] = devicesOf(state, "bank")
-      .filter((d) => network.nodes.includes(d.id))
+      .filter((d) => network.nodes.includes(d.id) && !stopped.has(d.id))
       .map((d) => ({
         id: d.id,
         charge: d.charge,
@@ -267,12 +276,17 @@ function power(state: StationState, ctx: StepContext, events: StationEvent[]): v
         transfer: BANK_TRANSFER,
       }));
     const cranked = devicesOf(state, "dynamo").filter(
-      (d) => (d.pedalled || d.assisted) && network.nodes.includes(d.id),
+      (d) => (d.pedalled || d.assisted) && network.nodes.includes(d.id) && !stopped.has(d.id),
     );
     const turning = devicesOf(state, "tide").filter(
-      (d) => d.turning && network.nodes.includes(d.id),
+      (d) => d.turning && network.nodes.includes(d.id) && !stopped.has(d.id),
     );
-    const generation = DYNAMO_OUTPUT * cranked.length + TIDE_OUTPUT * turning.length;
+    // Worn machines give three quarters.
+    const output = (d: Device, full: number) =>
+      conditionOf(state, d.id) < CONDITION.worn ? Math.floor((full * 3) / 4) : full;
+    const generation =
+      cranked.reduce((sum, d) => sum + output(d, DYNAMO_OUTPUT), 0) +
+      turning.reduce((sum, d) => sum + output(d, TIDE_OUTPUT), 0);
     const result = allocatePower({
       generation,
       loads,
@@ -466,6 +480,7 @@ function water(state: StationState, width: number): void {
   for (const sink of drainSinks) state.ledger.waterOverboard += sink.taken;
   for (const leak of leaks) state.water[leak.i]! += leak.sink.taken;
 
+  flood(state);
   waterStep(state.water, waterNeighbours(state, width, height), state.step);
 
   // Water takes room that air would have had.
@@ -497,14 +512,14 @@ function airFaces(state: StationState): Face[] {
 }
 
 /** Where a fan takes air from and sends it, or null when it only stirs its own room. */
-export function fanPorts(fan: Fan): Packet | null {
+export function fanPorts(fan: Fan, amount = FAN_FLOW): Packet | null {
   const room = roomAt(fan.x, fan.y);
   if (room < 0) return null;
   const behind = fan.direction === "west" ? fan.x + fan.w : fan.x - 1;
   const ahead = fan.direction === "west" ? fan.x - 1 : fan.x + fan.w;
   for (let dy = 0; dy < fan.h; dy += 1) {
-    if (hasDuct(behind, fan.y + dy)) return { from: OUTSIDE, to: room, amount: FAN_FLOW };
-    if (hasDuct(ahead, fan.y + dy)) return { from: room, to: OUTSIDE, amount: FAN_FLOW };
+    if (hasDuct(behind, fan.y + dy)) return { from: OUTSIDE, to: room, amount };
+    if (hasDuct(ahead, fan.y + dy)) return { from: room, to: OUTSIDE, amount };
   }
   return null;
 }
@@ -534,7 +549,9 @@ function gas(state: StationState, ctx: StepContext): void {
   const ports: Port[] = [...flaps, ...windows];
   const fans = devicesOf(state, "fan")
     .filter((f) => f.powered)
-    .flatMap((f) => fanPorts(f) ?? []);
+    .flatMap(
+      (f) => fanPorts(f, conditionOf(state, f.id) < CONDITION.worn ? FAN_FLOW / 2 : FAN_FLOW) ?? [],
+    );
   const before = sumRooms(state.heat.energy);
   transportGas(state.air, {
     faces: airFaces(state),
@@ -635,11 +652,14 @@ export function environmentStep(
   state.step += 1;
   state.openings = openings(state, ctx);
   automate(state);
+  swamp(state, events);
   power(state, ctx, events);
   water(state, width);
   gas(state, ctx);
   reactions(state, ctx);
+  burn(state, ctx.seed ?? 0, events);
   heat(state);
   sense(state);
+  wear(state, ctx.storm ?? false);
   return events;
 }

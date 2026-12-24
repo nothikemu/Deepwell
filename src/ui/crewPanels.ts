@@ -11,6 +11,7 @@ import { fishCount, tankTakes, usedSpace } from "../sim/crew/tank";
 import { countItem } from "../sim/inventory/inventory";
 import type { World } from "../sim/world";
 import { el } from "./dom";
+import { incidentList } from "./hazardPanels";
 import type { PanelKit } from "./stationPanels";
 
 export const PRIORITY_NAMES = ["Off", "Low", "Normal", "High"] as const;
@@ -53,7 +54,8 @@ function needBars(r: Resident): HTMLElement {
   return list;
 }
 
-const doing = (r: Resident) => r.task?.label ?? "Standing by";
+const doing = (r: Resident) =>
+  r.hurt !== null ? "Down, needs a hand" : (r.task?.label ?? "Standing by");
 
 export function renderResident(
   kit: PanelKit,
@@ -141,6 +143,9 @@ export function renderCrew(kit: PanelKit, panel: HTMLElement, world: World): voi
   ]);
   for (let i = 0; i < rows.length; i += 3) panel.append(kit.buttonRow(rows.slice(i, i + 3)));
 
+  panel.append(
+    kit.buttonRow([["w:muster", world.crew.muster ? "Sound the all clear" : "Sound the muster"]]),
+  );
   const { counter, barrel, tank } = world.crew;
   panel.append(
     el(
@@ -158,6 +163,8 @@ export function renderCrew(kit: PanelKit, panel: HTMLElement, world: World): voi
     }
     panel.append(el("h3", "", "DOREEN's log"), log);
   }
+  const incidents = incidentList(world);
+  if (incidents) panel.append(el("h3", "", "Incidents"), incidents);
   panel.append(kit.buttonRow([["b:close", "Close"]]));
 }
 

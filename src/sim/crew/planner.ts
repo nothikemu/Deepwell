@@ -13,11 +13,12 @@ import {
   type Spot,
 } from "../../content/residents";
 import { TILE_SUB } from "../../core/units";
-import { devicesOf, PARTS_PER_UNIT } from "../station/state";
+import { devicesOf, PARTS_PER_UNIT, type Order } from "../station/state";
 import { countItem } from "../inventory/inventory";
 import type { World } from "../world";
 import { chooseDish } from "./kitchen";
 import { cropOf, cropToSort, seedToSow, thirsty, waterNeed } from "./garden";
+import { blocksOf, dangerAt, refugeFor } from "../hazard/safety";
 import { findRoute, onFloor, routeCost, type Leg } from "./nav";
 import type { Resident, Task } from "./state";
 import { fishCount, feedNeed } from "./tank";
@@ -121,6 +122,90 @@ export function chargeShare(world: World): number {
 
 const PRIORITY_SCALE = [0, 0.75, 1, 1.25];
 
+const ORDER_NAMES: Record<Order["kind"], string> = {
+  repair: "Mending",
+  build: "Fitting",
+  dismantle: "Taking down",
+  rotate: "Turning",
+  douse: "Beating out the fire",
+  patch: "Patching the seam",
+  bail: "Bailing",
+  service: "Servicing",
+};
+
+/** Danger, the muster, a crewmate down, fire and water: none of these wait for a shift. */
+function emergencies(
+  world: World,
+  r: Resident,
+  clock: Clock,
+  list: Option[],
+  passed: Passed[],
+): void {
+  const from = whereIs(r);
+  if (!from) return;
+  const blocks = blocksOf(world);
+  const danger = dangerAt(world, from.column, from.floorRow);
+  const mustering = world.crew.muster;
+  if (danger || mustering) {
+    const refuge = refugeFor(world, from, blocks, mustering && !danger);
+    if (refuge) {
+      list.push({
+        task: task({
+          kind: danger ? "flee" : "muster",
+          label: danger ? `Getting clear to ${refuge.name}` : `Sheltering at ${refuge.name}`,
+          spot: refuge.spot,
+          score: danger ? 3000 : 2500,
+          until: clock.now + 20,
+        }),
+        resources: [],
+        why: danger
+          ? { fire: "Fire close by.", air: "The air's gone bad.", water: "The water's up." }[danger]
+          : "The muster is on.",
+      });
+    } else passed.push({ label: "Getting clear", why: "Nowhere safe to reach." });
+  }
+
+  for (const other of world.crew.residents) {
+    if (other === r || other.hurt === null) continue;
+    const spot = whereIs(other);
+    if (!spot || dangerAt(world, spot.column, spot.floorRow) === "fire") continue;
+    const name = residentSpec(other.id).name;
+    list.push({
+      task: task({
+        kind: "rescue",
+        label: `Getting ${name} up`,
+        spot,
+        score: 2600,
+        total: 240,
+        partner: other.id,
+      }),
+      resources: [`rescue:${other.id}`],
+      why: `${name} is down.`,
+    });
+  }
+
+  for (const order of world.station.orders) {
+    if (order.kind !== "douse" && order.kind !== "bail") continue;
+    // Whichever side of the fire can be reached.
+    const sides = order.kind === "douse" ? [order.x - 1.2, order.x + 1.2] : [order.x];
+    const column =
+      sides.find((c) =>
+        findRoute(from, { column: c, floorRow: order.floorRow }, blocks.ladders, blocks.spans),
+      ) ?? sides[0]!;
+    list.push({
+      task: task({
+        kind: "order",
+        label: ORDER_NAMES[order.kind],
+        spot: { column, floorRow: order.floorRow },
+        score: order.kind === "douse" ? 2200 : 900,
+        order: order.id,
+      }),
+      resources: [`order:${order.id}`],
+      why: order.kind === "douse" ? "Something is burning." : "Water on the floor.",
+    });
+  }
+}
+
 /** Every option open to one resident this moment, unscored by travel and not yet reserved. */
 function options(world: World, r: Resident, clock: Clock, passed: Passed[]): Option[] {
   const crew = world.crew;
@@ -130,6 +215,9 @@ function options(world: World, r: Resident, clock: Clock, passed: Passed[]): Opt
   const add = (option: Option) => list.push(option);
   const { satiety, energy, social } = r.needs;
   const protectedBreak = (crew.protected[r.id] ?? 0) > clock.now;
+
+  if (r.hurt !== null) return list;
+  emergencies(world, r, clock, list, passed);
 
   // Sleep, on the clock or when spent.
   const night = asleepHours(spec, clock.minute);
@@ -204,6 +292,10 @@ function options(world: World, r: Resident, clock: Clock, passed: Passed[]): Opt
     }
     if (protectedBreak) {
       passed.push({ label: option.task.label, why: "Keeping a protected break.", job });
+      return;
+    }
+    if (world.hazards.storm?.blowing && option.task.spot.floorRow === 16) {
+      passed.push({ label: option.task.label, why: "A squall is on the open deck.", job });
       return;
     }
     let score = option.task.score + (spec.skill[job] ?? 0) * 30;
@@ -322,7 +414,7 @@ function options(world: World, r: Resident, clock: Clock, passed: Passed[]): Opt
 
   if (free("repair") && !night) {
     for (const order of world.station.orders) {
-      if (order.blocked) continue;
+      if (order.blocked || order.kind === "douse" || order.kind === "bail") continue;
       const player =
         world.place === "rig"
           ? { x: world.motion.x / TILE_SUB, y: world.motion.y / TILE_SUB }
@@ -338,12 +430,7 @@ function options(world: World, r: Resident, clock: Clock, passed: Passed[]): Opt
       work("repair", {
         task: task({
           kind: "order",
-          label: {
-            repair: "Mending",
-            build: "Fitting",
-            dismantle: "Taking down",
-            rotate: "Turning",
-          }[order.kind],
+          label: ORDER_NAMES[order.kind],
           spot: { column: order.centre - 0.5, floorRow: order.floorRow },
           score: 420,
           order: order.id,
@@ -439,8 +526,9 @@ export function plan(world: World, r: Resident, clock: Clock): Plan {
   const from = whereIs(r);
   const list = options(world, r, clock, passed);
   if (!from) return { best: null, passed };
+  const blocks = blocksOf(world);
   const costed = list.map((option) => {
-    const route = findRoute(from, option.task.spot, world.crew.blockedLadders);
+    const route = findRoute(from, option.task.spot, blocks.ladders, blocks.spans);
     const travel = route ? Math.min(60, routeCost(from, route) / 2) : 0;
     return { option, route, score: option.task.score - travel };
   });

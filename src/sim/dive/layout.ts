@@ -78,6 +78,9 @@ export interface SeaLayout {
   traces: (Point & { item: ItemId })[];
   schools: (Point & { item: ItemId })[];
   landmarks: (Point & { name: string })[];
+  /** The warden crab's patch, and what it sits beside. */
+  nest: { x: number; y: number };
+  hoard: { x: number; y: number };
   /** Painted guides: pale roots, bolts and rivets that mark real ways. */
   marks: (Point & { kind: "root" | "bolt" | "rivet" | "rope" })[];
 }
@@ -102,6 +105,8 @@ export function buildLayout(seed: number): SeaLayout {
     traces: [],
     schools: [],
     landmarks: [],
+    nest: { x: 0, y: 0 },
+    hoard: { x: 0, y: 0 },
     marks: [],
   };
   const spread = (r: number, salt: number, width: number) =>
@@ -162,6 +167,10 @@ function build(l: SeaLayout, r: number, mx: number, my: number): void {
       carve(mx - 11, my - 1, mx, my + 1);
       fill(mx - 20, my + 4, mx - 16, my + 6, Rock.silt);
       carve(mx - 22, my + 7, mx - 2, my + 8);
+      // A crab's pocket beyond the salvage, with a few things it has gathered.
+      carve(mx - 29, my - 1, mx - 22, my + 1);
+      l.nest = { x: mx - 25, y: my };
+      l.hoard = { x: mx - 28, y: my };
       // The time office, hung sideways from a truss.
       fill(mx + 9, my - 10, mx + 18, my - 4, Rock.timber);
       carve(mx + 10, my - 9, mx + 17, my - 5);
