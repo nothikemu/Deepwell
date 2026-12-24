@@ -26,7 +26,7 @@
 
 ## Verification evidence (2026-12-24, cloud container, Ubuntu 24.04, Chromium, SwiftShader)
 
-- `npm run check`: typecheck, lint, format, 123 unit and replay tests, production build.
-- `npm run test:browser`: 10 smoke tests (crate to locker, resize during split, focus loss, held
+- `npm run check`: typecheck, lint, format, 126 unit and replay tests, production build.
+- `npm run test:browser`: 11 smoke tests (crate to locker, pointer-only path, resize during split, focus loss, held
   input across panels, simulated controller reconnect, rebinding, three restarts, nested path,
   missing art report, WebGL failure screen).

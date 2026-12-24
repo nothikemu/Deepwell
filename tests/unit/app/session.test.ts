@@ -143,6 +143,14 @@ describe("session", () => {
     expect(session.frame(1 / 60, () => IDLE_INPUT)).toBe(1);
   });
 
+  it("shows the latest position on resume, never one tick behind", () => {
+    const session = new Session();
+    for (let i = 0; i < 10; i += 1) session.step({ ...IDLE_INPUT, right: true });
+    session.pause("menu");
+    session.resume("menu");
+    expect(session.previousMotion).toEqual(session.world.motion);
+  });
+
   it("stays paused until every reason is cleared", () => {
     const session = new Session();
     session.pause("menu");

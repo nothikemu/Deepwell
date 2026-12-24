@@ -21,7 +21,7 @@ import { phaseOfMinute } from "../sim/calendar";
 import type { ContainerId, SlotRef, Stack } from "../sim/inventory/inventory";
 import type { Viewport } from "../view/viewport";
 import { moveFocus, type Direction } from "./gridNav";
-import { captionFor } from "./messages";
+import { captionFor, countOf } from "./messages";
 
 type Panel =
   | { kind: "none" }
@@ -129,6 +129,8 @@ export class GameUi {
   private rows: string[][] = [];
   private notice = "";
   private selectedQuick = 0;
+  /** Restarting loses progress, so it takes a second press. */
+  private confirmRestart = false;
 
   private readonly clock = el("div", "clock");
   private readonly hint = el("div", "hint");
@@ -269,6 +271,7 @@ export class GameUi {
   }
 
   openPause(): void {
+    this.confirmRestart = false;
     this.panel = { kind: "pause" };
     this.focus = "b:resume";
     this.enter("menu");
@@ -406,7 +409,9 @@ export class GameUi {
         this.focus = "s:text";
         return this.render();
       case "restart":
-        return this.callbacks.restart();
+        if (this.confirmRestart) return this.callbacks.restart();
+        this.confirmRestart = true;
+        return this.render();
       case "back":
         return this.back();
       case "defaults":
@@ -563,7 +568,7 @@ export class GameUi {
     const stack = inventory.containers.pack?.find((s) => s?.id === id) ?? null;
     if (!stack) return this.say(`Quick slot ${index + 1} is empty.`);
     if (stack.item === "I121") return this.input.press("lamp");
-    this.say(`${stack.count} ${getItem(stack.item).name}. Nothing needs it yet.`);
+    this.say(`${countOf(stack.count, getItem(stack.item).name)}. Nothing needs it yet.`);
   }
 
   cycleSelectedQuick(step: number): void {
@@ -724,7 +729,10 @@ export class GameUi {
           ["b:resume", "Resume"],
           ["b:controls", "Controls"],
           ["b:settings", "Settings"],
-          ["b:restart", "Restart from morning"],
+          [
+            "b:restart",
+            this.confirmRestart ? "Yes, restart and lose progress" : "Restart from morning",
+          ],
         ] as const) {
           panel.append(this.buttonRow([[id, label]]));
         }

@@ -65,7 +65,10 @@ export class Session {
   }
 
   resume(reason: PauseReason): void {
-    if (this.pauses.delete(reason) && this.pauses.size === 0) this.scheduler.markResumed();
+    if (!this.pauses.delete(reason) || this.pauses.size > 0) return;
+    this.scheduler.markResumed();
+    // Interpolating from before the pause would draw one tick backwards.
+    this.previousMotion = this.world.motion;
   }
 
   subscribe(listener: SessionListener): () => void {

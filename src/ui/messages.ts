@@ -16,7 +16,11 @@ export const REJECTIONS: Record<RejectKey, string> = {
   nothing_to_take: "Nothing left to take.",
 };
 
-const plural = (count: number, name: string) => `${count} ${name}${count === 1 ? "" : "s"}`;
+/** "2 Linen Patches", "1 Plate Offcut". */
+export const countOf = (count: number, name: string): string => {
+  const ending = /(ch|sh|s|x)$/i.test(name) ? "es" : "s";
+  return `${count} ${name}${count === 1 ? "" : ending}`;
+};
 
 export function captionFor(event: WorldEvent): string | null {
   switch (event.type) {
@@ -33,7 +37,7 @@ export function captionFor(event: WorldEvent): string | null {
       const command = event.command;
       if (command.kind === "assignQuick") return null;
       if (command.kind === "split") return `Split off ${moved}.`;
-      const what = item ? plural(moved, getItem(item).name) : plural(moved, "item");
+      const what = item ? countOf(moved, getItem(item).name) : countOf(moved, "item");
       const to = command.kind === "move" ? command.to.container : command.to;
       const from = command.kind === "takeAll" ? command.from : command.from.container;
       if (partial) return `Only ${what} fit. The rest stayed put.`;

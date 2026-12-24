@@ -5,12 +5,12 @@
 import * as THREE from "three";
 import type { Materials } from "../materials";
 
-/** [from x, from y, to x, to y, sag] in cells. */
+/** [from x, from y, to x, to y, sag] in cells. Outdoors only: across a cutaway they read as cracks. */
 const RUNS: readonly (readonly [number, number, number, number, number])[] = [
-  [8, -9.5, 24, -12, 1.4],
-  [45, -17.4, 61, -17.8, 0.9],
-  [30, -24.2, 47, -24.6, 0.8],
-  [74, -28.5, 90, -31.5, 1.6],
+  [5, -7.5, 19.2, -12.4, 1.2],
+  [29, -31, 68, -31, 2.4],
+  [74.9, -24.4, 99, -34, 1.8],
+  [66.4, -4, 92, -9, 1.2],
 ];
 
 export class NearCables {

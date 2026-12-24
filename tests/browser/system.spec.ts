@@ -103,6 +103,10 @@ test("three restarts leave one canvas and no errors", async ({ page }) => {
   for (let i = 0; i < 3; i += 1) {
     await walkTo(page, 33);
     await page.keyboard.press("Escape");
+    // Progress is lost on restart, so the first press only asks.
+    await page.locator('[data-id="b:restart"]').click();
+    await expect(page.locator('[data-id="b:restart"]')).toContainText("lose progress");
+    await expect.poll(() => column(page)).not.toBe(31);
     await page.locator('[data-id="b:restart"]').click();
     await ready(page);
     await expect.poll(() => column(page)).toBe(31);
