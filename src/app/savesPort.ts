@@ -2,6 +2,7 @@
  * What the save panel can ask for: slots, saving, loading, deleting, and files in and out. Loading
  * rebuilds the whole game around the saved world, so nothing stale can linger.
  */
+import { exportFile, FileBackend, onDesktop } from "../platform/desktop/saveFiles";
 import { saveBackend } from "../platform/web/saveDb";
 import type { World } from "../sim/world";
 import { SaveManager, type SaveStatus, type SlotSummary } from "./Saves";
@@ -30,7 +31,9 @@ export class SavesPort {
   lastSaved: string | null = null;
 
   constructor() {
-    const { backend, lasting } = saveBackend();
+    const { backend, lasting } = onDesktop()
+      ? { backend: new FileBackend(), lasting: true }
+      : saveBackend();
     this.lasting = lasting;
     this.manager = new SaveManager(
       backend,
@@ -69,6 +72,12 @@ export class SavesPort {
 
   /** Hand the save to the browser as a download. */
   async export(slot: string): Promise<string> {
+    if (onDesktop()) {
+      return exportFile(slot).then(
+        (path) => `Exported to ${path}.`,
+        () => "The export didn't work. The save itself is untouched.",
+      );
+    }
     const text = await this.manager.export(slot);
     if (!text) return WHY.empty!;
     const link = document.createElement("a");

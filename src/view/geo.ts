@@ -51,6 +51,15 @@ export interface Placement {
  * Collects static geometry per material and merges it, so the station costs few draw calls. A
  * tint function may fold many flat colours into one vertex coloured material.
  */
+/**
+ * Anything under about six pixels across casts no shadow anyone could see, so it skips the shadow
+ * pass and its draw call.
+ */
+export function castsVisibleShadow(geometry: THREE.BufferGeometry): boolean {
+  geometry.computeBoundingSphere();
+  return (geometry.boundingSphere?.radius ?? 0) >= 0.2;
+}
+
 export class StaticBatch {
   private readonly parts = new Map<THREE.Material, THREE.BufferGeometry[]>();
 

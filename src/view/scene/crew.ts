@@ -11,7 +11,7 @@ import { BARREL, type CrewState, type Resident } from "../../sim/crew/state";
 import { BED_COLUMNS } from "../../sim/crew/planner";
 import type { StationState } from "../../sim/station/state";
 import { itemColour } from "../dive/features";
-import { StaticBatch } from "../geo";
+import { StaticBatch, castsVisibleShadow } from "../geo";
 import type { Materials } from "../materials";
 import { Cat } from "../models/cat";
 import { Kit } from "../models/kit";
@@ -48,7 +48,7 @@ function dresser(mats: Materials, id: ResidentId) {
       const mesh = new THREE.Mesh(new THREE.BoxGeometry(...size), mats.flat(colour));
       mesh.position.set(...at);
       mesh.rotation.z = rz;
-      mesh.castShadow = true;
+      mesh.castShadow = castsVisibleShadow(mesh.geometry);
       parent.add(mesh);
     };
     switch (id) {

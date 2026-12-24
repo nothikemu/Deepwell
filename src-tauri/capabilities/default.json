@@ -1,0 +1,6 @@
+{
+  "identifier": "default",
+  "description": "The one game window. No plugin permissions are granted.",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}

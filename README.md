@@ -2,7 +2,7 @@
 
 _A light in the window._ A side-view 2.5D survival settlement game about making an obsolete oil
 platform into a home: fully modeled 3D with pixel-art textures, seen through a fixed orthographic
-camera. **Milestone 7** is playable: five people, a cat and the station's own voice live aboard. They
+camera. **Milestone 8** is playable, as a test build (see [RELEASE.md](RELEASE.md) for what it lacks): five people, a cat and the station's own voice live aboard. They
 grow, cook, eat, sleep and tell you why. Squalls open seams, cables part, machines wear and a crab
 guards its patch. A boat crosses to Port Remnant, where nine people trade, ask favours and throw a
 festival each season. The station can be named, built on and saved, and three big things wait below
@@ -24,6 +24,17 @@ npm run dev
 ```
 
 Then open the printed address. For a production build: `npm run build` then `npm run preview`.
+
+The desktop build needs Rust and, on Linux, the WebKitGTK 4.1 development packages listed in the
+[Tauri prerequisites](https://v2.tauri.app/start/prerequisites/).
+
+```bash
+npm run desktop:build
+```
+
+The `.deb` lands in `src-tauri/target/release/bundle/deb/`. It is unsigned. Saves live in the app's
+data folder; exports go to Downloads. New stations show three "first watch" notes, which Esc can
+hide.
 
 ## Controls
 
@@ -107,8 +118,9 @@ step while halted on a failed audit.
 - Esc, then "Save and load": an autosave and three slots, with export and import.
 - Esc, then "The station and its projects": name it, take up or set aside the three ambitions,
   build on the open decks and put keepsakes up where you stand.
-- Settings hold difficulty (Harbor, Watch, Blackwater), contrast, colour preview, volume, stick
-  dead zone, left-handed keys and a reset that leaves saves alone.
+- Settings hold difficulty (Harbor, Watch, Blackwater), contrast, colour preview, volume with
+  separate effects and warnings, stick dead zone, left-handed keys and a reset that leaves saves
+  alone.
 
 ## Scripts
 
@@ -117,9 +129,11 @@ step while halted on a failed audit.
 | `dev`, `build`, `preview`           | Vite                                                |
 | `typecheck`, `lint`, `format:check` | Static checks                                       |
 | `test`, `test:watch`                | Unit and replay tests (headless, no renderer)       |
-| `content:check`                     | Deck plan and item registry validation              |
+| `content:check`                     | Content integrity and the count against the ledger  |
 | `test:browser`                      | Playwright smoke tests against the production build |
 | `check`                             | Everything above except the browser tests           |
+| `bench`                             | Simulation time for four repeatable captures        |
+| `desktop`, `desktop:build`          | Tauri window and Linux package                      |
 
 ## Layout
 

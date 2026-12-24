@@ -10,8 +10,11 @@ import type { World } from "../world";
 import { capture, parsePayload, restore, type Saved } from "./serialize";
 
 export const FORMAT = "rig-bottom-save";
-/** Version 2 replaced quick slot indices with stack references and added the town and station. */
-export const SCHEMA = 2;
+/**
+ * Version 2 replaced quick slot indices with stack references and added the town and station.
+ * Version 3 added the first watch guide.
+ */
+export const SCHEMA = 3;
 export const SEA_GENERATOR = 1;
 
 export interface Meta {
@@ -51,10 +54,17 @@ export function checksum(text: string): string {
 export function envelopeOf(world: World, meta: Meta): Envelope {
   const payload = capture(world);
   const { day, minute } = world.calendar.snapshot();
+  // Only the identity fields are taken: a loaded envelope can be passed back without its old data.
+  const { build, world: station, slot, revision, created, updated } = meta;
   return {
     format: FORMAT,
     schema: SCHEMA,
-    ...meta,
+    build,
+    world: station,
+    slot,
+    revision,
+    created,
+    updated,
     seed: world.seed,
     generator: { sea: SEA_GENERATOR },
     tick: world.tick,
@@ -69,6 +79,8 @@ export function envelopeOf(world: World, meta: Meta): Envelope {
 
 /** One step per version, each a pure change to the stored data. */
 const MIGRATIONS: Record<number, (saved: Saved) => Saved> = {
+  // Anyone with a save has had their first watch.
+  2: (saved) => ({ ...saved, guide: { step: 3, done: true } }),
   1: (saved) => {
     const inventory = saved.inventory as {
       containers: { pack: ({ id: number } | null)[] };

@@ -3,7 +3,7 @@
  * play plane is z = 0 with positive z toward the camera.
  */
 import * as THREE from "three";
-import { texturedBox, type Placement, type StaticBatch } from "../geo";
+import { castsVisibleShadow, texturedBox, type Placement, type StaticBatch } from "../geo";
 import type { Materials, SurfaceOptions } from "../materials";
 import type { TextureName } from "../textures/paint";
 
@@ -103,7 +103,7 @@ export class Kit {
   ): THREE.Mesh {
     const mesh = new THREE.Mesh(geometry, material);
     mesh.position.set(x, y, z);
-    mesh.castShadow = true;
+    mesh.castShadow = castsVisibleShadow(geometry);
     mesh.receiveShadow = true;
     parent.add(mesh);
     return mesh;

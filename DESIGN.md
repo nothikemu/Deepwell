@@ -75,6 +75,17 @@ commit and push after each; report what each leaves out instead of calling its c
 | Socket key, net wand and signal paddle have items but no recipes yet                        | No recipe ships without a working tool                                | Craftable placeholders           | They return with wear (M5), brood tanks (M4) and the town skiff (M6)                    |
 | Under water the build, inspect and overlay keys mean anchor, sounding and chart             | No new keys to learn beyond M                                         | Separate dive bindings           | The hint line changes below the surface                                                 |
 
+### 2026-12-24: Milestone 8 choices
+
+| Choice                                                                   | Why                                                              | Alternative rejected               | Consequence                                                       |
+| ------------------------------------------------------------------------ | ---------------------------------------------------------------- | ---------------------------------- | ----------------------------------------------------------------- |
+| Tauri 2 shell with its own five save commands and no plugins             | Brief's preference; narrow file access                           | Electron; the filesystem plugin    | Only four fixed slot names reach the disk                         |
+| Linux `.deb` only                                                        | It's the platform that can be built and run here                 | Claiming Windows and macOS         | Other desktops are unbuilt and untested                           |
+| First watch: three notes noticed when done, hidden for any existing save | §17.3 first playtest goal                                        | A scripted tutorial                | Schema 3 adds `guide`; older saves migrate to done                |
+| Effects and warnings levels under the master                             | Alarms can stay while foley is turned down                       | All six buses with nothing on four | Music, ambience and dialogue buses wait for sound to put on them  |
+| Small meshes cast no shadow; player-built pieces merge per colour        | 57% of draw calls were the shadow pass                           | Lower shadow resolution            | 590 to 450 calls at the start, 790 to 480 built out, same picture |
+| Localization left undone                                                 | About 800 inline strings; a rushed extraction risks every screen | Partial extraction                 | Recorded as a release blocker in RELEASE.md                       |
+
 ### 2026-12-24: Milestone 7 choices
 
 | Choice                                                                                                                         | Why                                       | Alternative rejected     | Consequence                                             |
@@ -380,6 +391,24 @@ clear a cell or pass a hatch.
 | Return to a changed cave, recover a marked bundle, surface with something that changes a rig decision           | Tests: bundle recovery; sea iron fired in the kiln; tide wheel        |
 | Pressure warning readable without sound                                                                         | Text and caption                                                      |
 | No hostile pursuit or bosses                                                                                    | None                                                                  |
+
+## Milestone 8 gate
+
+| Requirement (§05, §17)                     | State                                                                                       |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------- |
+| Replace provisional assets                 | **Not done**: assets remain code-made and provisional                                       |
+| Lighting, water                            | As built in M1 to M7; no further art pass                                                   |
+| Audio                                      | Effects and warnings levels, alarm and horn cues with captions; still placeholder, no music |
+| Accessibility, onboarding                  | Muted and reduced motion browser test; first watch notes                                    |
+| Localization readiness                     | **Not done**                                                                                |
+| Content audits                             | `content:check` counts the ledger, checks integrity and money loops                         |
+| Performance                                | Four captures; draw calls reduced; **frame rate unmeasured**                                |
+| Economy                                    | No buy, sell or craft loop makes money (test)                                               |
+| Web output                                 | 528 kB app, 598 kB Three.js, nested path test, identical rebuilds                           |
+| Desktop packaging                          | Linux `.deb`, unsigned; offline, save, export, reinstall and load checked                   |
+| Clean install, upgrade, recovery           | M7 to M8 upgrade, frozen saves, backup recovery, clean clone                                |
+| First hour and dense late save by a person | **Not done**; a generated late save was benchmarked                                         |
+| Counts, known issues, recommendation       | [RELEASE.md](RELEASE.md): not ready for public release                                      |
 
 ## Milestone 7 gate
 

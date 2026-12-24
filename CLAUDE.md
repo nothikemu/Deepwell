@@ -44,4 +44,15 @@ npm run check
 npm run test:browser
 ```
 
-Docs: DESIGN.md (decisions, rules, map), TODO.md, art/ART_SPEC.md, art/ASSET_LICENSES.md.
+```bash
+npm run content:check
+```
+
+```bash
+npm run bench
+```
+
+Desktop: `npm run desktop:build`, and `cargo test` inside `src-tauri`.
+
+Docs: DESIGN.md (decisions, rules, map), TODO.md, RELEASE.md, art/ART_SPEC.md,
+art/ASSET_LICENSES.md.

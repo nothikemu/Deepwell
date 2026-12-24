@@ -3,8 +3,8 @@
  * each finished ambition gives the station.
  */
 import * as THREE from "three";
+import { StaticBatch } from "../geo";
 import { moduleSpec } from "../../content/expansion";
-import { getItem } from "../../content/items";
 import type { World } from "../../sim/world";
 import { serviceOpen, projectState } from "../../sim/projects";
 import { itemColour } from "../dive/features";
@@ -13,6 +13,8 @@ import type { Materials } from "../materials";
 export class Yours {
   readonly root = new THREE.Group();
   private key = "";
+  /** Nothing built by hand moves, so it all merges into one mesh per colour. */
+  private batch = new StaticBatch();
   private readonly lights: THREE.MeshStandardMaterial;
 
   constructor(private readonly mats: Materials) {
@@ -37,9 +39,11 @@ export class Yours {
     if (key === this.key) return;
     this.key = key;
     this.clear();
+    this.batch = new StaticBatch();
     this.deck(world);
     this.keepsakes(world);
     this.projects(world);
+    this.root.add(this.batch.build());
   }
 
   private clear(): void {
@@ -56,15 +60,9 @@ export class Yours {
     y: number,
     z = 0,
     rz = 0,
-  ): THREE.Mesh {
+  ): void {
     const material = typeof colour === "number" ? this.mats.flat(colour) : colour;
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(...size), material);
-    mesh.position.set(x, y, z);
-    mesh.rotation.z = rz;
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-    this.root.add(mesh);
-    return mesh;
+    this.batch.add(new THREE.BoxGeometry(...size), material, { x, y, z, rz });
   }
 
   private deck(world: World): void {
@@ -104,11 +102,11 @@ export class Yours {
           : family % 3 === 1
             ? new THREE.TorusGeometry(0.2, 0.08, 6, 12)
             : new THREE.BoxGeometry(0.42, 0.32, 0.12);
-      const mesh = new THREE.Mesh(shape, this.mats.flat(colour, { emissive: 0x141008 }));
-      mesh.position.set(x, y + 1.25, -1.2);
-      mesh.name = getItem(d.item).name;
-      mesh.castShadow = true;
-      this.root.add(mesh);
+      this.batch.add(shape, this.mats.flat(colour, { emissive: 0x141008 }), {
+        x,
+        y: y + 1.25,
+        z: -1.2,
+      });
     }
   }
 
@@ -133,12 +131,11 @@ export class Yours {
       if (serviceOpen(world, "refuge")) this.box([0.3, 0.3, 0.2], this.lights, 75.5, -13.95, -0.2);
     }
     if (projectState(world, "observatory").status === "done") {
-      const dome = new THREE.Mesh(
+      this.batch.add(
         new THREE.SphereGeometry(1.5, 18, 10, 0, Math.PI * 2, 0, Math.PI / 2),
         this.mats.flat(0xc9a24a, { roughness: 0.35, metalness: 0.7 }),
+        { x: 58, y: -8.1, z: -1.6 },
       );
-      dome.position.set(58, -8.1, -1.6);
-      this.root.add(dome);
       this.box([3.2, 1.1, 2], 0x394a55, 58, -8.55, -1.6);
       this.box([2.2, 0.28, 0.28], 0x17212b, 58.9, -6.9, -0.9, 0.6);
     }

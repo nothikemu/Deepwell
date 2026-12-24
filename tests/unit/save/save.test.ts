@@ -9,7 +9,7 @@ import { MemoryBackend } from "../../../src/platform/saves/memory";
 import { envelopeOf, openEnvelope, SCHEMA } from "../../../src/sim/save/envelope";
 import { spawnMotion } from "../../../src/sim/motion/motion";
 import { scheduleStorm } from "../../../src/sim/hazard/events";
-import { giveItems } from "../../../src/sim/inventory/inventory";
+import { countItem, giveItems } from "../../../src/sim/inventory/inventory";
 import {
   applyCommand,
   createWorld,
@@ -19,6 +19,8 @@ import {
   type World,
 } from "../../../src/sim/world";
 import v1 from "./fixtures/v1.json";
+import m7 from "./fixtures/m7.json";
+import { TILE_SUB } from "../../../src/core/units";
 
 const manager = (backend = new MemoryBackend()) =>
   new SaveManager(
@@ -218,5 +220,26 @@ describe("older saves", () => {
         updated: "x",
       }).schema,
     ).toBe(SCHEMA);
+  });
+});
+
+describe("upgrading from the previous build", () => {
+  it("keeps where you were, what you carried and who trusts you", async () => {
+    const saves = manager();
+    expect((await saves.import(JSON.stringify(m7), "slot.1")).ok).toBe(true);
+    const loaded = await saves.load("slot.1");
+    if (!loaded.ok) throw new Error(loaded.reason);
+    const world = loaded.world;
+    expect(world.motion.x / TILE_SUB).toBeCloseTo(47.5);
+    expect(world.motion.y / TILE_SUB).toBe(30);
+    expect(countItem(world.inventory, "I569", "pack")).toBe(1);
+    expect(countItem(world.inventory, "I001", "locker")).toBe(3);
+    expect(world.town).toMatchObject({ chits: 57, choices: { "tavi.2": "keep" } });
+    expect(world.town.trust.tavi).toBe(340);
+    expect(world.name).toBe("Window Six");
+    // A returning watchkeeper isn't walked through the basics again.
+    expect(world.guide).toEqual({ step: 3, done: true });
+    expect(envelopeOf(world, m7).schema).toBe(SCHEMA);
+    expect(SCHEMA).toBeGreaterThan(m7.schema);
   });
 });

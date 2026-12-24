@@ -2,10 +2,12 @@
 
 ## Waiting on the owner
 
-- [ ] Play M1 to M7 on real hardware with a keyboard and a physical controller; note frame rate
+- [ ] Play M1 to M8 on real hardware with a keyboard and a physical controller; note frame rate
       from the F3 view, whether the sounds play, how diving feels, whether the crew read as people,
       whether trouble feels fair, whether the town is worth the trip and whether the three big
       encounters read.
+- [ ] Decide the content target in [RELEASE.md](RELEASE.md): write the rest of the ledger and the
+      incident library, or cut them to what ships.
 - [ ] Decide whether the full brief belongs in this public repository (as `docs/BRIEF.md`) or
       the repository becomes private.
 - [ ] Check the title before public use ("RigBottom" listing unverified).
@@ -66,6 +68,15 @@
 - Town people use one greeting and two idle lines each.
 - Signal paddle and skiff deferred; the boat is the only crossing.
 
+## Known limits (M8)
+
+The release list is in [RELEASE.md](RELEASE.md). Code-level notes:
+
+- Text extraction for translation is not started (`src/ui/*.ts`, `src/ui/messages.ts`, sim notes).
+- The first watch notes read their keys when shown, so rebinding mid-note updates on the next one.
+- `tests/bench` times the simulation only; there is no automated frame time capture.
+- The desktop save store has no export dialog and no import of files by path.
+
 ## Known limits (M7)
 
 - One volume control, not the six buses; audio stays placeholder cues.
@@ -77,9 +88,18 @@
 
 ## Deferred by the brief
 
-- M8: polish, packaging.
+- After M8: see RELEASE.md, "Before a release".
 
 ## Verification evidence (2026-12-24, cloud container, Ubuntu 24.04, Chromium, SwiftShader)
+
+M8:
+
+- `npm run check`, `npm run test:browser`, `npm run content:check`, `npm run bench` and
+  `cargo test` in `src-tauri`.
+- Installed `.deb` driven by synthetic input under Xvfb with no network: start, save, export,
+  reinstall, load. It found the export failing on a profile with no Downloads folder (fixed).
+- Milestone 7 build's browser save loaded by this build; it found an empty first-watch box on loaded
+  stations (fixed).
 
 M7:
 

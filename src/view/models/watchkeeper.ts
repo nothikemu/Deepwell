@@ -5,7 +5,7 @@
 import * as THREE from "three";
 import type { Look } from "../../content/residents";
 import type { MoveMode } from "../../sim/motion/motion";
-import { weld } from "../geo";
+import { castsVisibleShadow, weld } from "../geo";
 import type { Materials } from "../materials";
 
 export interface Pose {
@@ -216,7 +216,7 @@ export class Watchkeeper {
     const geometry = new THREE.BoxGeometry(...size);
     const mesh = new THREE.Mesh(geometry, material);
     mesh.position.set(x, y, z);
-    mesh.castShadow = true;
+    mesh.castShadow = castsVisibleShadow(geometry);
     mesh.receiveShadow = true;
     parent.add(mesh);
     if (outlined) {

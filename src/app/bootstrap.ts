@@ -64,6 +64,15 @@ function cueFor(event: WorldEvent): CueId | null {
       return "crate";
     case "rejected":
       return "deny";
+    case "alarm":
+      return event.tone === "good" ? null : "alarm";
+    case "boss_telegraph":
+    case "creature_warning":
+    case "dive_warning":
+      return "alarm";
+    case "voyage_started":
+    case "arrived":
+      return "horn";
     case "footstep":
       return "step";
     case "rung":
@@ -102,7 +111,6 @@ function cueFor(event: WorldEvent): CueId | null {
     case "switch_set":
     case "anchor_set":
       return "switch";
-    case "dive_warning":
     case "dive_refused":
     case "snagged":
     case "scalded":
@@ -224,7 +232,7 @@ export async function createGame(
   input.bindings = settings.bindings;
   const mixer = new Mixer();
   mixer.setMuted(!settings.sound);
-  mixer.setVolume(settings.volume);
+  mixer.setVolume(settings.volume, settings.effects, settings.warnings);
 
   let viewport: Viewport = fitViewport(
     innerWidth,
@@ -244,7 +252,7 @@ export async function createGame(
       settings = next;
       storeSettings(next);
       mixer.setMuted(!next.sound);
-      mixer.setVolume(next.volume);
+      mixer.setVolume(next.volume, next.effects, next.warnings);
       preview(next);
       resize();
     },

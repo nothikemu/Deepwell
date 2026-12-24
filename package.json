@@ -10,6 +10,8 @@
   "packageManager": "npm@10.9.9",
   "scripts": {
     "dev": "vite",
+    "desktop": "tauri dev",
+    "desktop:build": "tauri build",
     "build": "vite build",
     "preview": "vite preview",
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.node.json",
@@ -18,16 +20,19 @@
     "format:check": "prettier --check .",
     "test": "vitest run",
     "test:watch": "vitest",
-    "content:check": "vitest run tests/unit/content",
+    "content:check": "vitest run tests/unit/content --silent=false",
+    "bench": "vitest run -c vitest.bench.config.ts --silent=false",
     "test:browser": "playwright test",
     "check": "npm run typecheck && npm run lint && npm run format:check && npm run test && npm run build"
   },
   "dependencies": {
+    "@tauri-apps/api": "~2.13.0",
     "three": "~0.188.0"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "@playwright/test": "1.63.0",
+    "@tauri-apps/cli": "~2.13.0",
     "@types/node": "^22.20.8",
     "@types/three": "~0.188.0",
     "eslint": "^10.17.0",

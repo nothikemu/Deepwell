@@ -269,6 +269,8 @@ export class GameUi implements PanelKit {
   private readonly working = el("div", "working");
   private readonly dive = el("div", "divehud");
   private readonly bubbles = el("div", "bubbles");
+  private readonly guide = el("div", "guide");
+  private guideKey = "";
   private readonly fault = el("div", "fault");
   private readonly assets = el("div", "assets");
   private readonly layer = el("div", "panel-layer");
@@ -290,6 +292,7 @@ export class GameUi implements PanelKit {
     private settings: Settings,
     private readonly callbacks: UiCallbacks,
   ) {
+    this.guide.hidden = true;
     this.captions.setAttribute("aria-live", "polite");
     this.prompt.setAttribute("aria-live", "polite");
     this.layer.hidden = true;
@@ -302,6 +305,7 @@ export class GameUi implements PanelKit {
     this.root.append(
       this.fault,
       this.bubbles,
+      this.guide,
       this.status,
       this.dive,
       this.working,
@@ -1172,6 +1176,9 @@ export class GameUi implements PanelKit {
         this.panel = { kind: "settings" };
         this.focus = "s:text";
         return this.render();
+      case "skip-guide":
+        this.dispatch({ kind: "skipGuide" });
+        return;
       case "saves":
         return this.openSaves();
       case "projects":
@@ -1468,6 +1475,10 @@ export class GameUi implements PanelKit {
     else if (name === "captions") this.changeSettings({ captions: !this.settings.captions });
     else if (name === "volume") {
       this.changeSettings({ volume: cycle(VOLUMES, this.settings.volume, step) });
+    } else if (name === "effects") {
+      this.changeSettings({ effects: cycle(VOLUMES, this.settings.effects, step) });
+    } else if (name === "warnings") {
+      this.changeSettings({ warnings: cycle(VOLUMES, this.settings.warnings, step) });
     } else if (name === "contrast") this.changeSettings({ contrast: !this.settings.contrast });
     else if (name === "vision") {
       this.changeSettings({ vision: cycle(VISIONS, this.settings.vision, step) });
@@ -1728,6 +1739,9 @@ export class GameUi implements PanelKit {
         ] as const) {
           panel.append(this.buttonRow([[id, label]]));
         }
+        if (!this.session.world.guide.done) {
+          panel.append(this.buttonRow([["b:skip-guide", "Hide the first watch notes"]]));
+        }
         break;
       case "settings":
         this.renderSettings(panel);
@@ -1834,6 +1848,8 @@ export class GameUi implements PanelKit {
       ["s:sound", "Sound", this.settings.sound ? "On" : "Off"],
       ["s:render", "Picture", this.settings.renderMode === "smooth" ? "Smooth 3D" : "Crisp pixels"],
       ["s:volume", "Volume", `${Math.round(this.settings.volume * 100)}%`],
+      ["s:effects", "Effects", `${Math.round(this.settings.effects * 100)}%`],
+      ["s:warnings", "Warnings", `${Math.round(this.settings.warnings * 100)}%`],
       ["s:contrast", "Contrast", this.settings.contrast ? "High" : "Normal"],
       ["s:vision", "Colour vision preview", VISION_NAMES[this.settings.vision]],
       ["s:deadzone", "Stick dead zone", `${Math.round(this.settings.deadZone * 100)}%`],
@@ -1924,6 +1940,7 @@ export class GameUi implements PanelKit {
       this.renderCaptions();
     }
     this.updateStation();
+    this.updateGuide();
     this.updateDive();
     this.updatePrompt(hud);
     const source = this.input.source;
@@ -1989,6 +2006,27 @@ export class GameUi implements PanelKit {
   }
 
   /** What interacting would do, checked every frame since it changes as you move. */
+  /** The first watch's note: one job at a time, until it's done or waved away. */
+  private updateGuide(): void {
+    const world = this.session.world;
+    const { guide } = world;
+    const key = (action: Action) => bindingLabel(this.input.bindings, action, this.input.source);
+    const steps = [
+      `Open the supply crate on the weather deck (${key("left")}/${key("right")} to walk, ${key("interact")} to open) and take the metal.`,
+      `Carry the metal to your locker on the Works deck (${key("down")} on a ladder).`,
+      "Come back up to the living deck and light the window: the switch in Habitation.",
+    ];
+    const show = !guide.done && world.place === "rig" && !this.isOpen;
+    const text = show ? steps[guide.step]! : "";
+    if (text === this.guideKey) return;
+    this.guideKey = text;
+    this.guide.hidden = !text;
+    this.guide.replaceChildren(
+      el("strong", "", `First watch ${guide.step + 1}/3`),
+      el("span", "", ` ${text}`),
+    );
+  }
+
   private updatePrompt(hud: HudState): void {
     const sailing = this.voyageLine();
     if (sailing) {

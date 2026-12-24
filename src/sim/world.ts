@@ -91,6 +91,7 @@ import { createStation, type StationState } from "./station/state";
 import { queueModule, rebuildDeck, removeModule, type BuildRefusal } from "./build/expansion";
 import { decorate, rename, takeDown, type DecorRefusal } from "./build/decor";
 import type { ProjectId } from "../content/projects";
+import { followGuide, type Guide } from "./guide";
 import {
   createRecord,
   projectAction,
@@ -273,6 +274,8 @@ export interface World {
   projects: Partial<globalThis.Record<ProjectId, ProjectState>>;
   /** How hard the sea is on you. */
   assist: Assist;
+  /** The first watch's three small jobs. */
+  guide: Guide;
   record: StationRecord;
   focusId: string | null;
 }
@@ -317,6 +320,7 @@ export function createWorld(deck: DeckPlan = DECK, seed = 6): World {
     decor: [],
     projects: {},
     assist: "watch",
+    guide: { step: 0, done: false },
     record: createRecord(),
     townGrid: buildDeckGrid(TOWN_DECK),
     focusId: null,
@@ -843,6 +847,7 @@ function stepRig(world: World, input: TickInput): WorldEvent[] {
   world.inventory = work.inventory;
   events.push(...work.events);
   if (work.events.some((e) => e.type === "work_done" && e.kind === "deck")) rebuildDeck(world);
+  followGuide(world);
   return events;
 }
 
@@ -870,6 +875,7 @@ export type StationCommand =
   | { kind: "decorate"; item: ItemId }
   | { kind: "takeDown"; id: number }
   | { kind: "assist"; level: Assist }
+  | { kind: "skipGuide" }
   | { kind: "raftBuy"; item: ItemId; stamp: string }
   | { kind: "project"; id: ProjectId; action: ProjectAction }
   /** What to do with the voice in the Long Receiver. */
@@ -1113,6 +1119,9 @@ function applyStation(world: World, command: StationCommand): ApplyResult {
       );
       return accept1(...events);
     }
+    case "skipGuide":
+      world.guide = { step: world.guide.step, done: true };
+      return accept1();
     case "assist":
       world.assist = command.level;
       return accept1();

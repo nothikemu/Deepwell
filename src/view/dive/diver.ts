@@ -3,7 +3,7 @@
  * leans into the direction of travel and the legs kick at a pace set by speed.
  */
 import * as THREE from "three";
-import { weld } from "../geo";
+import { castsVisibleShadow, weld } from "../geo";
 import type { Materials } from "../materials";
 
 export interface DiverPose {
@@ -79,7 +79,7 @@ export class DiverModel {
     ) => {
       const mesh = new THREE.Mesh(geometry, material);
       mesh.position.set(x, y, z);
-      mesh.castShadow = true;
+      mesh.castShadow = castsVisibleShadow(geometry);
       mesh.receiveShadow = true;
       parent.add(mesh);
       if (outlined) {

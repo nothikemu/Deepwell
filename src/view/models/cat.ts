@@ -1,6 +1,6 @@
 /** Bean: a small striped cat who walks, sits and curls up asleep. */
 import * as THREE from "three";
-import { weld } from "../geo";
+import { castsVisibleShadow, weld } from "../geo";
 import type { Materials } from "../materials";
 
 export type CatPose = "walk" | "climb" | "nap" | "sit";
@@ -28,7 +28,7 @@ export class Cat {
     ) => {
       const mesh = new THREE.Mesh(new THREE.BoxGeometry(...size), material);
       mesh.position.set(x, y, z);
-      mesh.castShadow = true;
+      mesh.castShadow = castsVisibleShadow(mesh.geometry);
       parent.add(mesh);
       return mesh;
     };

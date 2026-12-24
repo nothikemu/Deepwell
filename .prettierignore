@@ -5,3 +5,5 @@ test-results
 playwright-report
 public/assets
 tests/unit/save/fixtures
+src-tauri/target
+src-tauri/gen

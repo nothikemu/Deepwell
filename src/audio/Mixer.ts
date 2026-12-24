@@ -16,6 +16,11 @@ export class Mixer {
     this.master = this.context.createGain();
     this.level();
     this.master.connect(this.context.destination);
+    this.effects = this.context.createGain();
+    this.effects.connect(this.master);
+    this.warnings = this.context.createGain();
+    this.warnings.connect(this.master);
+    this.level();
     const length = Math.floor(this.context.sampleRate * 0.25);
     this.noise = this.context.createBuffer(1, length, this.context.sampleRate);
     const data = this.noise.getChannelData(0);
@@ -27,19 +32,27 @@ export class Mixer {
   }
 
   private volume = 1;
+  private effectsLevel = 1;
+  private warningsLevel = 1;
+  private effects: GainNode | null = null;
+  private warnings: GainNode | null = null;
 
   setMuted(muted: boolean): void {
     this.muted = muted;
     this.level();
   }
 
-  setVolume(volume: number): void {
+  setVolume(volume: number, effects = this.effectsLevel, warnings = this.warningsLevel): void {
     this.volume = volume;
+    this.effectsLevel = effects;
+    this.warningsLevel = warnings;
     this.level();
   }
 
   private level(): void {
     if (this.master) this.master.gain.value = this.muted ? 0 : 0.6 * this.volume;
+    if (this.effects) this.effects.gain.value = this.effectsLevel;
+    if (this.warnings) this.warnings.gain.value = this.warningsLevel;
   }
 
   play(id: CueId): void {
@@ -56,7 +69,7 @@ export class Mixer {
     const envelope = context.createGain();
     envelope.gain.setValueAtTime(cue.gain, now);
     envelope.gain.exponentialRampToValueAtTime(0.001, now + cue.shape.seconds);
-    envelope.connect(this.master);
+    envelope.connect((cue.bus === "warnings" ? this.warnings : this.effects) ?? this.master);
 
     let source: AudioScheduledSourceNode;
     if (cue.shape.kind === "noise") {

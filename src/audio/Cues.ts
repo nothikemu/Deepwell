@@ -2,12 +2,15 @@
  * Placeholder foley, synthesised at run time (no recordings, no music). Every cue has a caption so
  * the silent game says the same thing. Replace by editing this manifest.
  */
-export type CueId = "switch" | "crate" | "transfer" | "deny" | "step" | "rung" | "land";
+export type CueId =
+  "switch" | "crate" | "transfer" | "deny" | "step" | "rung" | "land" | "alarm" | "horn";
 
 export interface Cue {
   caption: string | null;
-  /** Peak gain before the master bus. */
+  /** Peak gain before its bus. */
   gain: number;
+  /** Warnings have their own level so foley can be turned down without losing them. */
+  bus?: "warnings";
   maxVoices: number;
   /** Seconds before the same cue may sound again. */
   minInterval: number;
@@ -59,6 +62,22 @@ export const CUES: Record<CueId, Cue> = {
     maxVoices: 2,
     minInterval: 0.09,
     shape: { kind: "tone", from: 1150, to: 930, seconds: 0.05, wave: "sine" },
+  },
+  alarm: {
+    caption: "[alarm]",
+    bus: "warnings",
+    gain: 0.4,
+    maxVoices: 1,
+    minInterval: 1,
+    shape: { kind: "tone", from: 880, to: 660, seconds: 0.4, wave: "square" },
+  },
+  horn: {
+    caption: "[boat horn]",
+    bus: "warnings",
+    gain: 0.35,
+    maxVoices: 1,
+    minInterval: 2,
+    shape: { kind: "tone", from: 196, to: 185, seconds: 0.9, wave: "sawtooth" },
   },
   land: {
     caption: null,

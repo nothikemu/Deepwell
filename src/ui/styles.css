@@ -914,3 +914,19 @@ kbd {
 #app.high-contrast .quiet {
   color: #e6e6e6;
 }
+
+.guide {
+  position: absolute;
+  left: 50%;
+  top: calc(var(--u) * 8);
+  transform: translateX(-50%);
+  max-width: min(calc(var(--u) * 260), 70%);
+  padding: 0.4em 0.8em;
+  background: #17212bdd;
+  border-left: 3px solid var(--glow);
+  font-size: 0.8em;
+}
+
+.guide[hidden] {
+  display: none;
+}

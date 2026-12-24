@@ -8,3 +8,5 @@ coverage/
 .env.*
 # The full production brief is the owner's to publish. It is not committed by default.
 docs/BRIEF.md
+src-tauri/target
+src-tauri/gen

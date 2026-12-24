@@ -73,3 +73,13 @@ describe("access settings", () => {
     expect(bad).toMatchObject({ volume: 1, vision: "off", deadZone: 0.35 });
   });
 });
+
+describe("audio buses", () => {
+  it("keeps separate effects and warning levels", () => {
+    expect(defaultSettings()).toMatchObject({ effects: 1, warnings: 1 });
+    expect(parseSettings(JSON.stringify({ effects: 0.25, warnings: 3 }))).toMatchObject({
+      effects: 0.25,
+      warnings: 1,
+    });
+  });
+});

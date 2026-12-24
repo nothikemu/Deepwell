@@ -22,6 +22,10 @@ export interface Settings {
   renderMode: RenderMode;
   bindings: Bindings;
   volume: number;
+  /** Foley and tools. */
+  effects: number;
+  /** Alarms and news that mustn't be missed. */
+  warnings: number;
   /** Stronger edges and darker panels. */
   contrast: boolean;
   /** Preview the picture as seen with a colour vision difference. */
@@ -39,6 +43,8 @@ export function defaultSettings(reducedMotion = false): Settings {
     renderMode: "smooth",
     bindings: restoreDefaults(),
     volume: 1,
+    effects: 1,
+    warnings: 1,
     contrast: false,
     vision: "off",
     deadZone: 0.35,
@@ -65,8 +71,10 @@ export function parseSettings(raw: string | null, reducedMotion = false): Settin
   if ((TEXT_SCALES as readonly unknown[]).includes(record.textScale)) {
     settings.textScale = record.textScale as number;
   }
-  if ((VOLUMES as readonly unknown[]).includes(record.volume)) {
-    settings.volume = record.volume as number;
+  for (const key of ["volume", "effects", "warnings"] as const) {
+    if ((VOLUMES as readonly unknown[]).includes(record[key])) {
+      settings[key] = record[key] as number;
+    }
   }
   if ((VISIONS as readonly unknown[]).includes(record.vision)) {
     settings.vision = record.vision as Vision;

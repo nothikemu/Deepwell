@@ -8,13 +8,19 @@ test("a pointer can open the crate, move, split and quick transfer", async ({ pa
   await walkTo(page, 34);
   await expect(page.locator(".prompt")).toContainText("Open the supply crate");
   // The camera keeps the figure near the middle; sweep just around it until the crate opens.
+  // Someone walking past can be standing in front of it: close them and click again.
   const canvas = page.locator("canvas");
   const box = (await canvas.boundingBox())!;
-  for (let dx = -16; dx <= 48 && (await app(page).getAttribute("data-panel")) === "none"; dx += 8) {
-    await canvas.click({ position: { x: box.width / 2 + dx, y: box.height * 0.6 } });
-    await page.waitForTimeout(150);
-  }
-  await expect(app(page)).toHaveAttribute("data-panel", "crate");
+  await expect(async () => {
+    for (let dx = -16; dx <= 48; dx += 8) {
+      const open = await app(page).getAttribute("data-panel");
+      if (open === "crate") break;
+      if (open !== "none") await page.keyboard.press("Escape");
+      await canvas.click({ position: { x: box.width / 2 + dx, y: box.height * 0.6 } });
+      await page.waitForTimeout(150);
+    }
+    await expect(app(page)).toHaveAttribute("data-panel", "crate", { timeout: 2000 });
+  }).toPass({ timeout: 60_000 });
 
   // Pick up copper and place it in the fourth pack slot.
   await page.locator('[data-id="c:crate:1"]').click();
