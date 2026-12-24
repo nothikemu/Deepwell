@@ -3,8 +3,10 @@
  * never restarts it, and nothing outside it advances time.
  */
 import { asTick, type Tick } from "../core/units";
+import { audit, totals } from "../sim/station/audit";
 import type { MotionState } from "../sim/motion/motion";
 import {
+  ENV_TICKS,
   IDLE_INPUT,
   applyCommand,
   createWorld,
@@ -23,7 +25,18 @@ export interface EventRecord {
   event: WorldEvent;
 }
 
-export type PauseReason = "panel" | "menu" | "blur";
+export type PauseReason = "panel" | "menu" | "blur" | "fault";
+type Totals = ReturnType<typeof totals>;
+
+/** The first invalid moment, kept with what led to it. */
+export interface Fault {
+  tick: Tick;
+  message: string;
+  recent: CommandRecord[];
+  /** Totals at the last audit that passed, and at the moment of failure. */
+  before: Totals | null;
+  after: Totals;
+}
 
 export type SessionListener = (events: readonly EventRecord[]) => void;
 
@@ -36,6 +49,11 @@ export class Session {
   };
   /** Motion before the latest tick, for render interpolation. */
   previousMotion: MotionState;
+  fault: Fault | null = null;
+
+  private readonly check: boolean;
+  private lastGood: Totals | null = null;
+  private readonly recent: CommandRecord[] = [];
 
   private readonly record: boolean;
   private readonly pauses = new Set<PauseReason>();
@@ -46,8 +64,9 @@ export class Session {
   private eventSeq = 0;
   private transaction = 0;
 
-  constructor(options: { record?: boolean; world?: World } = {}) {
+  constructor(options: { record?: boolean; world?: World; audit?: boolean } = {}) {
     this.record = options.record ?? false;
+    this.check = options.audit ?? false;
     this.world = options.world ?? createWorld();
     this.previousMotion = this.world.motion;
   }
@@ -100,9 +119,30 @@ export class Session {
     }
     this.previousMotion = this.world.motion;
     if (this.record && !isIdle(input)) this.log.inputs.set(tick, { ...input });
-    this.wrap(stepWorld(this.world, input), "sim", records);
+    try {
+      this.wrap(stepWorld(this.world, input), "sim", records);
+      if (this.check && this.world.tick % ENV_TICKS === 0) {
+        const problems = audit(this.world.station);
+        if (problems.length) this.halt(problems.join("; "));
+        else this.lastGood = totals(this.world.station);
+      }
+    } catch (error) {
+      this.halt(error instanceof Error ? error.message : String(error));
+    }
     this.emit(records);
     return records;
+  }
+
+  /** Stop the world at the first thing that does not add up. */
+  private halt(message: string): void {
+    this.fault ??= {
+      tick: this.world.tick,
+      message,
+      recent: [...this.recent],
+      before: this.lastGood,
+      after: totals(this.world.station),
+    };
+    this.pause("fault");
   }
 
   inputAt(tick: number): TickInput {
@@ -129,13 +169,14 @@ export class Session {
 
   /** Everything gameplay-relevant, for determinism checks. */
   snapshot() {
-    const { tick, calendar, motion, inventory, devices, focusId } = this.world;
+    const { tick, calendar, motion, inventory, devices, station, focusId } = this.world;
     return structuredClone({
       tick,
       calendar: calendar.snapshot(),
       motion,
       inventory,
       devices,
+      station,
       focusId,
     });
   }
@@ -145,6 +186,8 @@ export class Session {
     this.processed.add(record.seq);
     this.commandSeq = Math.max(this.commandSeq, record.seq);
     if (this.record) this.log.commands.push(record);
+    this.recent.push(record);
+    if (this.recent.length > 10) this.recent.shift();
     const applied = applyCommand(this.world, record.command);
     // A teleport must not be drawn as motion.
     if (record.command.kind === "devReset") this.previousMotion = this.world.motion;

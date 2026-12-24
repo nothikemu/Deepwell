@@ -4,6 +4,8 @@ import { LOGICAL_HEIGHT, LOGICAL_WIDTH } from "./viewport";
 
 const HALF_WIDTH = 12;
 const HEIGHT = 36;
+/** The downward look draws things on the back wall this many pixels high. */
+const WALL_LEAN = 6;
 
 /** The fixture drawn under a logical picture point, given the camera centre in station pixels. */
 export function pickFixture(
@@ -17,7 +19,11 @@ export function pickFixture(
   for (const fixture of fixtures) {
     const centre = (fixture.column + 0.5) * TILE_PX;
     const floor = fixture.floorRow * TILE_PX;
-    if (Math.abs(x - centre) > HALF_WIDTH || y < floor - HEIGHT || y > floor + 2) continue;
+    const top = fixture.top === undefined ? floor - HEIGHT : fixture.top * TILE_PX - 3;
+    // A cable or cutoff is only its own cell; everything else reaches down to the floor.
+    const bottom = fixture.kind === "segment" ? top + TILE_PX + 6 : floor + 2;
+    const lean = fixture.top === undefined ? 0 : WALL_LEAN;
+    if (Math.abs(x - centre) > HALF_WIDTH || y < top - lean || y > bottom) continue;
     const distance = Math.abs(x - centre);
     if (!best || distance < best.distance) best = { id: fixture.id, distance };
   }

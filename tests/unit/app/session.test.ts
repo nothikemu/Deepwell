@@ -1,3 +1,4 @@
+import { device } from "../../../src/sim/station/state";
 import { describe, expect, it } from "vitest";
 import { Session } from "../../../src/app/Session";
 import { asTick } from "../../../src/core/units";
@@ -182,5 +183,21 @@ describe("session", () => {
     const session = new Session();
     session.dispatch({ kind: "devAdvanceToDusk" }, "debug");
     expect(session.world.calendar.snapshot()).toEqual({ day: 1, minute: 1049 });
+  });
+});
+
+describe("the development invariant check", () => {
+  it("pauses on the first invalid quantity and keeps what led to it", () => {
+    const session = new Session({ audit: true });
+    for (let i = 0; i < 18; i += 1) session.step(IDLE_INPUT);
+    expect(session.fault).toBeNull();
+    session.world.station.air.gas[0]! += 5;
+    for (let i = 0; i < 9; i += 1) session.step(IDLE_INPUT);
+    expect(session.fault?.message).toBe("oxygen is off by 5");
+    // The totals from the last good audit are kept beside the failing ones.
+    expect(session.fault?.before).not.toBeNull();
+    expect(session.fault?.after.gas).not.toEqual(session.fault?.before?.gas);
+    expect(session.paused).toBe(true);
+    expect(device(session.world.station, "bank.works", "bank")).toBeDefined();
   });
 });

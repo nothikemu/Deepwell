@@ -4,7 +4,7 @@
  */
 import { getItem, type ItemId } from "../../content/items";
 
-export type ContainerId = "pack" | "locker" | "crate";
+export type ContainerId = "pack" | "locker" | "crate" | "spares" | "strainer";
 
 export interface Stack {
   id: number;
@@ -155,6 +155,72 @@ function finish(state: InventoryState, draft: Draft, receipt: Receipt): Transact
 }
 
 const reject = (reason: RejectReason): TransactResult => ({ ok: false, reason });
+
+/**
+ * Remove parts from containers, in order, all or nothing. Used for escrow and repairs; returns
+ * null when the parts are not all there.
+ */
+export function takeItems(
+  state: InventoryState,
+  parts: readonly (readonly [ItemId, number])[],
+  from: readonly ContainerId[],
+): InventoryState | null {
+  const draft = draftOf(state);
+  for (const [item, count] of parts) {
+    let need = count;
+    for (const id of from) {
+      const slots = draft.containers[id];
+      if (!slots) continue;
+      // Take from the end so the first stacks, often quick slotted, stay put.
+      for (let i = slots.length - 1; i >= 0 && need > 0; i -= 1) {
+        const stack = slots[i];
+        if (!stack || stack.item !== item) continue;
+        const take = Math.min(need, stack.count);
+        need -= take;
+        slots[i] = take === stack.count ? null : { ...stack, count: stack.count - take };
+      }
+    }
+    if (need > 0) return null;
+  }
+  const done = finish(state, draft, { item: null, moved: 0, partial: false });
+  return done.ok ? done.next : null;
+}
+
+/** Add items to containers, in order, all or nothing; null when they do not all fit. */
+export function giveItems(
+  state: InventoryState,
+  item: ItemId,
+  count: number,
+  to: readonly ContainerId[],
+): InventoryState | null {
+  const draft = draftOf(state);
+  const limit = getItem(item).stackLimit;
+  let left = count;
+  for (const id of to) {
+    const slots = draft.containers[id];
+    if (!slots) continue;
+    for (let i = 0; i < slots.length && left > 0; i += 1) {
+      const stack = slots[i];
+      if (!stack || stack.item !== item || stack.count >= limit) continue;
+      const put = Math.min(left, limit - stack.count);
+      slots[i] = { ...stack, count: stack.count + put };
+      left -= put;
+    }
+  }
+  for (const id of to) {
+    const slots = draft.containers[id];
+    if (!slots) continue;
+    for (let i = 0; i < slots.length && left > 0; i += 1) {
+      if (slots[i]) continue;
+      const put = Math.min(left, limit);
+      slots[i] = newStack(draft, item, put);
+      left -= put;
+    }
+  }
+  if (left > 0) return null;
+  const done = finish(state, draft, { item, moved: count, partial: false });
+  return done.ok ? done.next : null;
+}
 
 export function transact(state: InventoryState, command: InventoryCommand): TransactResult {
   const draft = draftOf(state);

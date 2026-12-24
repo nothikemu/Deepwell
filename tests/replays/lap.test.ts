@@ -1,21 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { Session } from "../../src/app/Session";
 import { TILE_PX, subToPx } from "../../src/core/units";
 import { countItem } from "../../src/sim/inventory/inventory";
+import { replay } from "./bot";
 import { playLap } from "./lapBot";
 
 const ITEMS = ["I001", "I002", "I003"] as const;
-
-const replay = (source: Session, frameSeconds: (frame: number) => number): Session => {
-  const copy = new Session();
-  for (const record of source.log.commands) copy.schedule(record);
-  const total = source.world.tick;
-  for (let frame = 0; copy.world.tick < total; frame += 1) {
-    copy.frame(frameSeconds(frame), (tick) => source.inputAt(tick));
-    if (frame > 100_000) throw new Error("replay stalled");
-  }
-  return copy;
-};
 
 describe("first lap replay", () => {
   const original = playLap();

@@ -51,6 +51,8 @@ export interface MoveIntent {
   down: boolean;
   /** Pressed this tick. */
   hop: boolean;
+  /** Standing in water deep enough to slow you. */
+  wading?: boolean;
 }
 
 export interface MotionEvent {
@@ -58,6 +60,7 @@ export interface MotionEvent {
 }
 
 const WALK = pxPerSecondToSubPerTick(T.WALK_SPEED);
+const WADE = pxPerSecondToSubPerTick(T.WADE_SPEED);
 const CLIMB = pxPerSecondToSubPerTick(T.CLIMB_SPEED);
 const ACCEL = pxPerSecond2ToSubPerTick2(T.GROUND_ACCEL);
 const BRAKE = pxPerSecond2ToSubPerTick2(T.BRAKING);
@@ -255,7 +258,8 @@ export function stepMotion(
   state.coyote = grounded ? T.COYOTE_TICKS : Math.max(0, state.coyote - 1);
 
   const braking = horizontal === 0 || (state.vx !== 0 && Math.sign(state.vx) !== horizontal);
-  state.vx = approach(state.vx, horizontal * WALK, braking ? BRAKE : ACCEL);
+  const pace = intent.wading ? WADE : WALK;
+  state.vx = approach(state.vx, horizontal * pace, braking ? BRAKE : ACCEL);
   if (horizontal !== 0) state.facing = horizontal > 0 ? 1 : -1;
 
   if (state.jumpBuffer > 0 && state.coyote > 0) {

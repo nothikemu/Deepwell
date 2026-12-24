@@ -20,8 +20,10 @@ export function reachable(
   const x = subToPx(motion.x);
   if (Math.abs(centrePx(fixture) - x) > reachPx) return false;
   const from = Math.floor(x / TILE_PX);
-  const step = Math.sign(fixture.column - from);
-  for (let column = from; column !== fixture.column; column += step) {
+  // Two wide machines sit on a half column.
+  const to = Math.floor(fixture.column);
+  const step = Math.sign(to - from);
+  for (let column = from; column !== to; column += step) {
     if (grid.isBlocking(column, fixture.floorRow - 1)) return false;
   }
   return true;
@@ -37,7 +39,7 @@ export function focusTarget(
   const score = (fixture: FixtureSpec) => {
     const dx = centrePx(fixture) - x;
     const behind = Math.abs(dx) > 4 && Math.sign(dx) !== motion.facing;
-    return Math.abs(dx) + (behind ? BACK_PENALTY_PX : 0);
+    return Math.abs(dx) + (behind ? BACK_PENALTY_PX : 0) - (fixture.priority ?? 0);
   };
   const candidates = fixtures
     .filter((fixture) => reachable(fixture, grid, motion, reachPx))

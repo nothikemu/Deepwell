@@ -370,52 +370,6 @@ function handPress(kit: Kit, x: number, floor: number): void {
   });
 }
 
-function impeller(kit: Kit, x: number, y: number): void {
-  kit.batch.add(new THREE.CylinderGeometry(1.25, 1.25, 0.9, 20), kit.steel(0x394a55), {
-    x,
-    y,
-    z: -2.55,
-    rx: Math.PI / 2,
-  });
-  kit.batch.add(new THREE.TorusGeometry(1.2, 0.12, 6, 24), kit.steel(0x9aa3a8), { x, y, z: -2.05 });
-  kit.batch.add(new THREE.CircleGeometry(1.1, 24), kit.mats.flat(0x101820), { x, y, z: -2.09 });
-  for (let i = 0; i < 6; i += 1) {
-    const a = (i / 6) * Math.PI * 2;
-    kit.box([0.24, 0.85, 0.08], kit.steel(0x73808a), {
-      x: x + Math.cos(a) * 0.48,
-      y: y + Math.sin(a) * 0.48,
-      z: -2.02,
-      rz: a - Math.PI / 2 + 0.35,
-    });
-  }
-  kit.cylinder(0.22, 0.22, 0.2, kit.steel(0xb9b5a1), { x, y, z: -1.95 });
-}
-
-function shutter(kit: Kit, x0: number, x1: number, floor: number): void {
-  const cx = (x0 + x1) / 2;
-  kit.tile(
-    [x1 - x0, 3.9, 0.14],
-    "corrugated",
-    { x: cx, y: floor + 1.95, z: BACK_Z + 0.08, rz: 0 },
-    { metalness: 0.45, roughness: 0.5 },
-  );
-  for (let y = 0.2; y < 3.9; y += 0.34) {
-    kit.box([x1 - x0, 0.05, 0.05], kit.steel(0x2b343c), { x: cx, y: floor + y, z: BACK_Z + 0.18 });
-  }
-  kit.tile([x1 - x0 + 0.5, 0.36, 0.3], "hazard", { x: cx, y: floor + 4.1, z: BACK_Z + 0.15 });
-  for (const x of [x0 - 0.18, x1 + 0.18]) {
-    kit.box([0.3, 3.95, 0.34], kit.steel(0x394a55), { x, y: floor + 1.97, z: BACK_Z + 0.16 });
-  }
-  kit.card(
-    2.5,
-    0.56,
-    "baySign",
-    { x: cx, y: floor + 4.66, z: BACK_Z + 0.08 },
-    { emissive: 0x222222 },
-  );
-  kit.box([0.24, 0.14, 0.14], kit.steel(), { x: cx, y: floor + 0.4, z: BACK_Z + 0.24 });
-}
-
 function barrel(kit: Kit, x: number, floor: number, z: number, colour: number): void {
   kit.cylinder(0.46, 0.46, 1.15, kit.paint(colour), { x, y: floor + 0.575, z }, 14);
   for (const y of [0.2, 0.6, 1]) {
@@ -453,36 +407,17 @@ export function buildWorks(kit: Kit, moving: THREE.Object3D, glass: THREE.Materi
   wall(kit, wallPieces(22, 74, floor, ceiling, holes), "worksWall");
   for (const hole of holes) windowFrame(kit, hole, glass, false);
 
-  // Pipe runs and their brackets.
-  const pipeA = kit.steel(0x73808a);
-  const pipeB = kit.paint(0xa9523c);
-  kit.rod([22, -24.5, -2.75], [74, -24.5, -2.75], 0.16, pipeA, 8);
-  kit.rod([22, -25.05, -2.85], [56, -25.05, -2.85], 0.1, pipeB, 8);
-  kit.rod([56, -25.05, -2.85], [56, -30, -2.85], 0.1, pipeB, 8);
-  kit.rod([40.6, -24.5, -2.75], [40.6, -28.4, -2.75], 0.12, pipeA, 8);
-  for (let x = 24; x < 74; x += 4)
-    kit.box([0.16, 0.5, 0.2], kit.steel(0x2b343c), { x, y: -24.55, z: -2.9 });
-  for (const x of [32.5, 48.5, 56]) {
-    kit.batch.add(new THREE.TorusGeometry(0.22, 0.05, 6, 14), kit.paint(0xc44757), {
-      x,
-      y: -24.5,
-      z: -2.52,
-    });
-    kit.cylinder(0.05, 0.05, 0.24, pipeA, { x, y: -24.5, z: -2.66, rx: Math.PI / 2 });
-  }
-  // A dead gauge: no readings until there is something real to read.
-  kit.card(0.8, 0.8, "clockFace", { x: 33.4, y: -25.8, z: BACK_Z + 0.08 }, { colour: 0x9aa3a8 });
+  // A header pipe along the ceiling; working lines are drawn from the station itself.
+  const header = kit.steel(0x73808a);
+  kit.rod([22, -24.2, -2.75], [56, -24.2, -2.75], 0.12, header, 8);
+  for (let x = 24; x < 56; x += 4)
+    kit.box([0.16, 0.4, 0.2], kit.steel(0x2b343c), { x, y: -24.2, z: -2.9 });
 
-  impeller(kit, 29, floor + 1.6);
   handPress(kit, 34.4, floor);
   workbench(kit, 45.6, floor);
   pegboard(kit, 45.6, floor + 3);
-  shutter(kit, 57.4, 62.6, floor);
-  barrel(kit, 64.6, floor, -2.3, 0x2f6f6a);
-  barrel(kit, 65.6, floor, -2.45, 0xa9523c);
-  looseCrate(kit, 71.4, floor, -2.2, 1.2);
-  looseCrate(kit, 72.7, floor, -2.35, 0.95, 0.2);
-  looseCrate(kit, 71.8, floor + 1.02, -2.25, 0.8, -0.15);
+  barrel(kit, 68.3, floor, -2.45, 0xa9523c);
+  looseCrate(kit, 70.4, floor, -2.45, 0.9, 0.2);
   coil(kit, 23.4, floor, -1.9);
   kit.box([0.6, 0.06, 0.5], kit.steel(0x394a55), { x: 37.2, y: floor + 0.03, z: -1.6 });
 

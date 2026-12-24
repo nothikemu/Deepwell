@@ -2,8 +2,9 @@
 
 _A light in the window._ A side-view 2.5D survival settlement game about making an obsolete oil
 platform into a home: fully modeled 3D with pixel-art textures, seen through a fixed orthographic
-camera. **Milestone 1** is playable: walk the station, take salvage from the crate, stash it in your
-locker, switch the lamps and watch a day turn.
+camera. **Milestone 2** is playable: the aft bay's air has gone stale and its fan is stopped. Find
+out why, make the part, mend it and watch the room breathe again. Then lay cable and pipe, craft,
+store water and keep the power up.
 
 "Rig Bottom" is a working title.
 
@@ -31,22 +32,30 @@ Then open the printed address. For a production build: `npm run build` then `npm
 | Interact         | E (or click) | X              |
 | Pack             | Tab          | Y              |
 | Hand lamp        | L            | LT             |
+| Inspect          | Q            | RT             |
+| Build mode       | B            | RS             |
+| Station overlay  | O            | View           |
 | Quick slots      | 1–5, Z/C     | LB/RB          |
 | Back, menu       | Esc, P       | B, Menu        |
 | Performance view | F3           |                |
 
 In panels: Enter picks up and places, Q moves across, H moves half, X splits, T takes all.
-Everything rebindable is under Esc → Controls.
+In build mode: arrows or the pointer aim, Enter or click places, Q and E pick the part, R turns,
+X takes down, C cancels a waiting job, B leaves. Controller: A places, X takes down, Y turns, LB
+and RB pick. Everything rebindable is under Esc → Controls.
 
-Development builds only: F2 collision overlay, F4 jump to just before dusk, F6 return to spawn.
+Development builds only: F2 collision overlay, F4 jump to just before dusk, F6 return to spawn, F7
+step while halted on a failed audit.
 
-## A first lap
+## A first shift
 
-1. Walk right to the crate and take the offcuts.
-2. Climb down the ladder to the mess and switch the lamp.
-3. Climb to Works and stow half the offcuts in your locker.
-4. Take the far ladder to the boat landing and read the sign on a dive gate.
-5. Come back up and wait for the windows to light.
+1. Walk right to the supply crate and take everything.
+2. Climb to Works. At the hand press, make a Braided Lead from two Copper Strands.
+3. Press Q and choose the room fan: the inspector shows the route and where it breaks.
+4. Stand under the break and interact. When the fan spins, watch the aft bay's gauge and haze.
+5. Patch the drip in the fresh pipe with the Dry Patch from the spares chest, or shut the drain
+   cutoff at the aft bay's far end and see what happens.
+6. Crank the pedal dynamo when the bank runs low.
 
 ## Scripts
 

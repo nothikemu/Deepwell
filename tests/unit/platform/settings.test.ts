@@ -46,4 +46,13 @@ describe("preferences", () => {
     );
     expect(parsed.bindings.back.keys).toContain("Escape");
   });
+
+  it("gives up a new action's default key when an older preference already uses it", () => {
+    const stored = JSON.stringify({ bindings: { interact: { keys: ["KeyQ"], buttons: [11] } } });
+    const { bindings } = parseSettings(stored);
+    expect(bindings.interact).toEqual({ keys: ["KeyQ"], buttons: [11] });
+    expect(bindings.inspect.keys).toEqual([]);
+    expect(bindings.build.buttons).toEqual([]);
+    expect(bindings.overlay.keys).toEqual(["KeyO"]);
+  });
 });

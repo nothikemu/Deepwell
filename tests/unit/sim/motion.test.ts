@@ -51,6 +51,11 @@ describe("grounded movement", () => {
     expect(feetPx(state)).toBe(8 * TILE_PX);
   });
 
+  it("wades at three fifths of walking speed", () => {
+    const moving = run(spawnMotion(2, 8), repeat(hold({ right: true, wading: true }), 20));
+    expect(subToPx(moving.state.vx) * 60).toBeCloseTo(92 * 0.6, 5);
+  });
+
   it("accelerates to walk speed and brakes to a stop", () => {
     const moving = run(spawnMotion(2, 8), repeat(hold({ right: true }), 20));
     expect(subToPx(moving.state.vx) * 60).toBeCloseTo(92, 5);

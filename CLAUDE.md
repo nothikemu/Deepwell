@@ -6,7 +6,7 @@ never copy it into the game bundle. This short file stays short so it can load e
 
 ## Gate rules
 
-- Eight milestones, each approved by the owner. Current: **M1, awaiting acceptance.** Never start
+- Eight milestones, each approved by the owner. Current: **M2, awaiting acceptance.** Never start
   the next one without the owner's **next**. A bug report or polish request stays in the current
   milestone. Never fake a passing check or silently redefine completion.
 - A direct owner decision overrides a design default. Record it in DESIGN.md with date, rationale,
@@ -20,6 +20,7 @@ never copy it into the game bundle. This short file stays short so it can load e
 - Fixed 60 Hz ticks; integer subpixel positions; stable string ids; replay must match at any frame
   rate.
 - Presentation is Three.js with a fixed orthographic side view (owner decision, 2026-12-24).
+- Station air is averaged per room; liquid water is per cell (M2 decision, DESIGN.md).
 
 ## Commands
 

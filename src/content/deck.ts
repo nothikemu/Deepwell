@@ -25,15 +25,32 @@ export interface LadderSpec {
   stations: readonly number[];
 }
 
-export type FixtureKind = "crate" | "locker" | "switch" | "gate";
+export type FixtureKind =
+  | "crate"
+  | "locker"
+  | "switch"
+  | "gate"
+  | "press"
+  | "bench"
+  | "chest"
+  | "door"
+  | "lever"
+  | "machine"
+  | "segment";
 
 export interface FixtureSpec {
   id: string;
   kind: FixtureKind;
   column: number;
   floorRow: number;
-  /** Which device a switch controls. */
-  device?: "lamp" | "beacon";
+  /** Which device a switch or lever controls. */
+  device?: string;
+  /** The container a chest opens. */
+  container?: string;
+  /** Extra pull on the interaction focus, in pixels. */
+  priority?: number;
+  /** Top cell row of something that does not stand on the floor: a machine or a fitting. */
+  top?: number;
 }
 
 export interface DeckPlan {

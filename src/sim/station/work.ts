@@ -1,0 +1,476 @@
+/**
+ * The watchkeeper's own hands: repairs, building, dismantling, crafting and pedalling. Orders wait
+ * until someone stands close enough, and a part is only used up when the job is done.
+ */
+import { DECK, type FixtureSpec } from "../../content/deck";
+import { getItem, type ItemId } from "../../content/items";
+import { recipeFor, type StationId } from "../../content/recipes";
+import { STATION_FIXTURES } from "../../content/station";
+import { DEVICE_ITEMS, placeableFor, REPAIR_PARTS, SEGMENT_ITEMS } from "../../content/utilities";
+import { cancelJob, collectJob, startJob, workJob } from "../crafting/crafting";
+import { countItem, giveItems, takeItems, type InventoryState } from "../inventory/inventory";
+import { WATER_CAPACITY } from "../fluids/water";
+import { floorRowFor, inStation, roomAt, ROOMS } from "./layout";
+import { createDevice, footprint, type Order, type Segment, type StationState } from "./state";
+import { leakCell } from "./step";
+
+export interface Worker {
+  /** Feet position in cells. */
+  x: number;
+  y: number;
+  mode: "ground" | "air" | "ladder";
+}
+
+/** Motion ticks of attended work. */
+export const WORK_TICKS = {
+  repair: 180,
+  segment: 90,
+  device: 180,
+  dismantle: 120,
+  rotate: 60,
+} as const;
+/** How far from a job's centre the worker can be, in cells. */
+export const WORK_REACH = 1.6;
+
+export type WorkEvent =
+  | { type: "work_done"; kind: Order["kind"] }
+  | { type: "work_blocked"; reason: "no_part" | "no_room" }
+  | { type: "crafted"; output: ItemId };
+
+export type WorkReason = "missing_parts" | "busy" | "not_broken" | "cannot_build" | "occupied";
+export type Plan = { ok: true } | { ok: false; reason: WorkReason };
+
+/** Built-in fittings a machine may not stand in front of, as column spans on Works. */
+const FITTINGS: readonly [number, number][] = [
+  [33, 35],
+  [43, 47],
+  [48, 48],
+  [50, 52],
+];
+
+const refuse = (reason: WorkReason): Plan => ({ ok: false, reason });
+
+export const atSite = (worker: Worker, centre: number, floorRow: number): boolean =>
+  worker.mode === "ground" &&
+  Math.abs(worker.y - floorRow) < 0.01 &&
+  Math.abs(worker.x - centre) <= WORK_REACH;
+
+const segmentById = (state: StationState, id: number) => state.segments.find((s) => s.id === id);
+
+/** Parts already promised to queued orders. */
+export function reserved(state: StationState, item: ItemId): number {
+  return state.orders.filter((o) => {
+    if (o.kind === "build") return o.item === item;
+    if (o.kind !== "repair") return false;
+    const segment = segmentById(state, o.segment);
+    return segment !== undefined && REPAIR_PARTS[segment.medium] === item;
+  }).length;
+}
+
+const spare = (state: StationState, inventory: InventoryState, item: ItemId) =>
+  countItem(inventory, item, "pack") - reserved(state, item);
+
+type NewOrder = Order extends infer O
+  ? O extends Order
+    ? Omit<O, "id" | "progress" | "blocked">
+    : never
+  : never;
+
+function addOrder(state: StationState, order: NewOrder): void {
+  state.nextId += 1;
+  state.orders.push({ ...order, id: state.nextId, progress: 0, blocked: null });
+}
+
+export function queueRepair(state: StationState, inventory: InventoryState, id: number): Plan {
+  const segment = segmentById(state, id);
+  if (!segment || (segment.state !== "broken" && !segment.leaking)) return refuse("not_broken");
+  if (state.orders.some((o) => o.kind === "repair" && o.segment === id)) return refuse("busy");
+  const floorRow = floorRowFor(segment.x, segment.y);
+  if (floorRow === null) return refuse("cannot_build");
+  if (spare(state, inventory, REPAIR_PARTS[segment.medium]) < 1) return refuse("missing_parts");
+  addOrder(state, {
+    kind: "repair",
+    segment: id,
+    x: segment.x,
+    y: segment.y,
+    centre: segment.x + 0.5,
+    floorRow,
+    total: WORK_TICKS.repair,
+  });
+  return { ok: true };
+}
+
+/** Why a part cannot go at a cell, or null if it can. */
+export function placementError(
+  state: StationState,
+  item: ItemId,
+  x: number,
+  y: number,
+  ignore?: number,
+): "cannot_build" | "occupied" | null {
+  const part = placeableFor(item);
+  if (!part) return "cannot_build";
+  const pending = state.orders.filter((o) => o.kind === "build" && o.id !== ignore);
+  if (part.type === "segment") {
+    if (!inStation(x, y) || floorRowFor(x, y) === null) return "cannot_build";
+    const same = (s: { x: number; y: number }) => s.x === x && s.y === y;
+    const laid = state.segments.some((s) => s.medium === part.medium && same(s));
+    const queued = pending.some((o) => {
+      const other = o.kind === "build" ? placeableFor(o.item) : null;
+      return other?.type === "segment" && other.medium === part.medium && same(o);
+    });
+    return laid || queued ? "occupied" : null;
+  }
+  const room = roomAt(x, y);
+  if (room < 0 || roomAt(x + 1, y + 1) !== room || y + 1 !== ROOMS[room]!.y1) return "cannot_build";
+  const overlaps = (left: number, width: number) => left < x + 2 && x < left + width;
+  const blocked =
+    DECK.ladders.some((l) => overlaps(l.column, 1)) ||
+    (ROOMS[room]!.floorRow === 30 && FITTINGS.some(([a, b]) => overlaps(a, b - a + 1))) ||
+    state.devices.some((d) =>
+      footprint(d).some(([cx, cy]) => overlaps(cx, 1) && (cy === y || cy === y + 1)),
+    ) ||
+    pending.some((o) => {
+      const other = o.kind === "build" ? placeableFor(o.item) : null;
+      return other?.type === "device" && overlaps(o.x, 2) && o.y === y;
+    });
+  return blocked ? "occupied" : null;
+}
+
+export function queueBuild(
+  state: StationState,
+  inventory: InventoryState,
+  item: ItemId,
+  x: number,
+  y: number,
+  rotation: number,
+): Plan {
+  const error = placementError(state, item, x, y);
+  if (error) return refuse(error);
+  if (spare(state, inventory, item) < 1) return refuse("missing_parts");
+  const device = placeableFor(item)!.type === "device";
+  addOrder(state, {
+    kind: "build",
+    item,
+    rotation,
+    x,
+    y,
+    centre: x + (device ? 1 : 0.5),
+    floorRow: floorRowFor(x, y)!,
+    total: device ? WORK_TICKS.device : WORK_TICKS.segment,
+  });
+  return { ok: true };
+}
+
+export interface Target {
+  segment?: number | undefined;
+  device?: string | undefined;
+}
+
+/** A job on something already there: taking it down or turning it. */
+function queueOn(
+  state: StationState,
+  kind: "dismantle" | "rotate",
+  target: Target,
+  allowed: (kind: string) => boolean,
+): Plan {
+  const segment = target.segment === undefined ? undefined : segmentById(state, target.segment);
+  const device = segment ? undefined : state.devices.find((d) => d.id === target.device);
+  if (!segment && !(device && allowed(device.kind))) return refuse("cannot_build");
+  const busy = state.orders.some(
+    (o) =>
+      o.kind === kind && o.segment === (segment?.id ?? null) && o.device === (device?.id ?? null),
+  );
+  if (busy) return refuse("busy");
+  const x = segment?.x ?? device!.x;
+  const y = segment?.y ?? device!.y;
+  const floorRow = floorRowFor(x, y);
+  if (floorRow === null) return refuse("cannot_build");
+  addOrder(state, {
+    kind,
+    segment: segment?.id ?? null,
+    device: device?.id ?? null,
+    x,
+    y,
+    centre: x + (segment ? 0.5 : device!.w / 2),
+    floorRow,
+    total: WORK_TICKS[kind],
+  });
+  return { ok: true };
+}
+
+export const REMOVABLE: readonly string[] = ["bank", "dynamo", "fan"];
+
+export const queueDismantle = (state: StationState, target: Target): Plan =>
+  queueOn(state, "dismantle", target, (kind) => REMOVABLE.includes(kind));
+
+/** Only a fan has a facing that matters. */
+export const queueRotate = (state: StationState, target: Target): Plan =>
+  queueOn(state, "rotate", target, (kind) => kind === "fan");
+
+export function cancelOrder(state: StationState, id: number): void {
+  state.orders = state.orders.filter((o) => o.id !== id);
+}
+
+function spill(state: StationState, segment: Segment): void {
+  const cell = leakCell(segment);
+  if (!cell || segment.amount === 0) return;
+  const i = cell[1] * DECK.width + cell[0];
+  const held = Math.min(segment.amount, WATER_CAPACITY - state.water[i]!);
+  state.water[i]! += held;
+  // Whatever the cell cannot hold runs over the side.
+  state.ledger.waterOverboard += segment.amount - held;
+  segment.amount = 0;
+  segment.liquid = null;
+}
+
+type Outcome = { inventory: InventoryState } | { blocked: "no_part" | "no_room" };
+
+function complete(state: StationState, inventory: InventoryState, order: Order): Outcome {
+  if (order.kind === "repair") {
+    const segment = segmentById(state, order.segment);
+    if (!segment) return { inventory };
+    const next = takeItems(inventory, [[REPAIR_PARTS[segment.medium], 1]], ["pack"]);
+    if (!next) return { blocked: "no_part" };
+    if (segment.state === "broken") segment.state = "intact";
+    segment.leaking = false;
+    state.revision += 1;
+    return { inventory: next };
+  }
+  if (order.kind === "build") {
+    if (placementError(state, order.item, order.x, order.y, order.id))
+      return { blocked: "no_room" };
+    const next = takeItems(inventory, [[order.item, 1]], ["pack"]);
+    if (!next) return { blocked: "no_part" };
+    place(state, order);
+    return { inventory: next };
+  }
+  if (order.kind === "rotate") {
+    if (order.segment !== null) {
+      const segment = segmentById(state, order.segment);
+      if (segment) segment.rotation = (segment.rotation + 1) % 4;
+    } else {
+      const fan = state.devices.find((d) => d.id === order.device);
+      if (fan?.kind === "fan") fan.direction = fan.direction === "west" ? "east" : "west";
+    }
+    state.revision += 1;
+    return { inventory };
+  }
+  if (order.segment !== null) {
+    const segment = segmentById(state, order.segment);
+    if (!segment) return { inventory };
+    const item = SEGMENT_ITEMS[segment.medium][segment.shape];
+    const next = item ? giveItems(inventory, item, 1, ["pack"]) : inventory;
+    if (!next) return { blocked: "no_room" };
+    spill(state, segment);
+    state.segments = state.segments.filter((s) => s.id !== segment.id);
+    state.revision += 1;
+    return { inventory: next };
+  }
+  const device = state.devices.find((d) => d.id === order.device);
+  if (!device || (device.kind !== "bank" && device.kind !== "dynamo" && device.kind !== "fan")) {
+    return { inventory };
+  }
+  const next = giveItems(inventory, DEVICE_ITEMS[device.kind], 1, ["pack"]);
+  if (!next) return { blocked: "no_room" };
+  if (device.kind === "bank") state.ledger.powerDiscarded += device.charge;
+  state.devices = state.devices.filter((d) => d !== device);
+  state.revision += 1;
+  return { inventory: next };
+}
+
+function place(state: StationState, order: Order & { kind: "build" }): void {
+  const part = placeableFor(order.item)!;
+  state.nextId += 1;
+  state.revision += 1;
+  const { x, y, rotation } = order;
+  if (part.type === "segment") {
+    state.segments.push({
+      id: state.nextId,
+      medium: part.medium,
+      shape: part.shape,
+      rotation: ((rotation % 4) + 4) % 4,
+      x,
+      y,
+      state: "intact",
+      leaking: false,
+      liquid: null,
+      amount: 0,
+    });
+    return;
+  }
+  const id = `${part.kind}.built.${state.nextId}`;
+  const spec =
+    part.kind === "bank"
+      ? { kind: part.kind, id, x, y, charge: 0 }
+      : part.kind === "fan"
+        ? {
+            kind: part.kind,
+            id,
+            x,
+            y,
+            direction: rotation % 2 === 0 ? ("west" as const) : ("east" as const),
+          }
+        : { kind: part.kind, id, x, y };
+  state.devices = [...state.devices, createDevice(spec)].sort((a, b) => a.id.localeCompare(b.id));
+}
+
+export type CraftStation = "press" | "bench";
+
+const stationOfRecipe = (station: StationId): CraftStation =>
+  station === "press" ? "press" : "bench";
+
+export function startCraft(
+  state: StationState,
+  inventory: InventoryState,
+  station: CraftStation,
+  output: ItemId,
+): { ok: true; inventory: InventoryState } | { ok: false; reason: WorkReason } {
+  if (state.crafting[station]) return { ok: false, reason: "busy" };
+  const recipe = recipeFor(output);
+  if (!recipe || stationOfRecipe(recipe.station) !== station)
+    return { ok: false, reason: "cannot_build" };
+  state.nextId += 1;
+  const result = startJob(inventory, output, state.nextId, ["pack"]);
+  if (!result.ok) return { ok: false, reason: "missing_parts" };
+  state.crafting[station] = result.job;
+  return { ok: true, inventory: result.inventory };
+}
+
+export function stopCraft(
+  state: StationState,
+  inventory: InventoryState,
+  station: CraftStation,
+): { ok: true; inventory: InventoryState } | { ok: false; reason: "no_room" | "nothing_here" } {
+  const job = state.crafting[station];
+  if (!job) return { ok: false, reason: "nothing_here" };
+  const next = cancelJob(inventory, job, ["pack"]);
+  if (!next) return { ok: false, reason: "no_room" };
+  state.crafting[station] = null;
+  return { ok: true, inventory: next };
+}
+
+export function togglePedalling(state: StationState, id: string): boolean {
+  const dynamo = state.devices.find((d) => d.id === id);
+  if (dynamo?.kind !== "dynamo") return false;
+  dynamo.pedalled = !dynamo.pedalled;
+  return dynamo.pedalled;
+}
+
+const stationSpot = (station: CraftStation) => STATION_FIXTURES.find((f) => f.kind === station)!;
+
+/** One motion tick of whatever the worker is standing by. */
+export function advanceWork(
+  state: StationState,
+  inventory: InventoryState,
+  worker: Worker,
+): { inventory: InventoryState; events: WorkEvent[] } {
+  const events: WorkEvent[] = [];
+  let pedalling = false;
+  for (const d of state.devices) {
+    if (d.kind !== "dynamo" || !d.pedalled) continue;
+    const floorRow = floorRowFor(d.x, d.y);
+    d.pedalled = floorRow !== null && atSite(worker, d.x + d.w / 2, floorRow);
+    pedalling ||= d.pedalled;
+  }
+  if (pedalling) return { inventory, events };
+
+  const order = state.orders.find((o) => atSite(worker, o.centre, o.floorRow));
+  if (order) {
+    order.progress = Math.min(order.total, order.progress + 1);
+    if (order.progress < order.total) return { inventory, events };
+    const outcome = complete(state, inventory, order);
+    if ("blocked" in outcome) {
+      if (order.blocked !== outcome.blocked)
+        events.push({ type: "work_blocked", reason: outcome.blocked });
+      order.blocked = outcome.blocked;
+      return { inventory, events };
+    }
+    cancelOrder(state, order.id);
+    events.push({ type: "work_done", kind: order.kind });
+    return { inventory: outcome.inventory, events };
+  }
+
+  for (const station of ["press", "bench"] as const) {
+    const job = state.crafting[station];
+    const spot = stationSpot(station);
+    if (!job || !atSite(worker, spot.column + 0.5, spot.floorRow)) continue;
+    const worked = workJob(job, 1);
+    state.crafting[station] = worked;
+    const delivered = collectJob(inventory, worked, ["pack"]);
+    if (!delivered) continue;
+    state.crafting[station] = null;
+    events.push({ type: "crafted", output: worked.recipe });
+    return { inventory: delivered, events };
+  }
+  return { inventory, events };
+}
+
+export interface Activity {
+  label: string;
+  /** 0 to 1, or null for work with no end, such as cranking. */
+  ratio: number | null;
+}
+
+const ORDER_LABELS: Record<Order["kind"], string> = {
+  repair: "Mending",
+  build: "Fitting",
+  dismantle: "Taking down",
+  rotate: "Turning",
+};
+
+/** What the worker is doing right now, in the same order advanceWork chooses it. */
+export function activeWork(state: StationState, worker: Worker): Activity | null {
+  if (state.devices.some((d) => d.kind === "dynamo" && d.pedalled)) {
+    return { label: "Cranking", ratio: null };
+  }
+  const order = state.orders.find((o) => atSite(worker, o.centre, o.floorRow));
+  if (order) {
+    const waiting =
+      order.blocked === "no_part"
+        ? "Waiting for the part"
+        : order.blocked
+          ? "No room to finish"
+          : null;
+    return { label: waiting ?? ORDER_LABELS[order.kind], ratio: order.progress / order.total };
+  }
+  for (const station of ["press", "bench"] as const) {
+    const job = state.crafting[station];
+    const spot = stationSpot(station);
+    if (!job || !atSite(worker, spot.column + 0.5, spot.floorRow)) continue;
+    const full = job.progress >= job.total;
+    return {
+      label: full ? "No room for it yet" : `Making ${getItem(job.recipe).name}`,
+      ratio: job.progress / job.total,
+    };
+  }
+  return null;
+}
+
+/** Everything on a floor that can be walked up to, beyond the fixed deck fixtures. */
+export function stationTargets(state: StationState): FixtureSpec[] {
+  const targets: FixtureSpec[] = STATION_FIXTURES.map((f) => ({ ...f }));
+  for (const d of state.devices) {
+    if (d.kind === "lamp" || d.kind === "grate" || d.kind === "outfall" || d.kind === "vent")
+      continue;
+    const floorRow = floorRowFor(d.x, d.y);
+    if (floorRow === null) continue;
+    targets.push({ id: d.id, kind: "machine", column: d.x + d.w / 2 - 0.5, floorRow, top: d.y });
+  }
+  for (const s of state.segments) {
+    const faulty = s.state === "broken" || s.leaking;
+    if (!faulty && s.shape !== "cutoff") continue;
+    const floorRow = floorRowFor(s.x, s.y);
+    if (floorRow === null) continue;
+    targets.push({
+      id: `segment:${s.id}`,
+      kind: "segment",
+      column: s.x,
+      floorRow,
+      top: s.y,
+      // A fault is what you came over for.
+      ...(faulty ? { priority: 16 } : {}),
+    });
+  }
+  return targets;
+}

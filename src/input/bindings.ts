@@ -9,6 +9,9 @@ export const ACTIONS = [
   "inventory",
   "back",
   "lamp",
+  "inspect",
+  "build",
+  "overlay",
   "quick1",
   "quick2",
   "quick3",
@@ -21,6 +24,7 @@ export const ACTIONS = [
   "devGrid",
   "devDusk",
   "devReset",
+  "devStep",
 ] as const;
 
 export type Action = (typeof ACTIONS)[number];
@@ -49,6 +53,9 @@ export const DEFAULT_BINDINGS: Readonly<Bindings> = {
   inventory: bind(["Tab"], [3]),
   back: bind([RECOVERY_KEY], [1]),
   lamp: bind(["KeyL"], [6]),
+  inspect: bind(["KeyQ"], [7]),
+  build: bind(["KeyB"], [11]),
+  overlay: bind(["KeyO"], [8]),
   quick1: bind(["Digit1"]),
   quick2: bind(["Digit2"]),
   quick3: bind(["Digit3"]),
@@ -61,6 +68,7 @@ export const DEFAULT_BINDINGS: Readonly<Bindings> = {
   devGrid: bind(["F2"]),
   devDusk: bind(["F4"]),
   devReset: bind(["F6"]),
+  devStep: bind(["F7"]),
 };
 
 export function restoreDefaults(): Bindings {

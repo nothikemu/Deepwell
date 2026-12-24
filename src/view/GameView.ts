@@ -7,10 +7,11 @@ import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
 import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
 import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
-import { DECK } from "../content/deck";
+import { DECK, type FixtureSpec } from "../content/deck";
 import { TICK_HZ, TILE_PX, subToPx } from "../core/units";
 import { CellFlag, type Grid } from "../sim/grid/Grid";
 import type { MotionState } from "../sim/motion/motion";
+import type { StationState } from "../sim/station/state";
 import { TICKS_PER_MINUTE } from "../sim/calendar";
 import { daylight } from "./daylight";
 import { followCamera, snapCamera, type CameraState } from "./follow";
@@ -23,6 +24,8 @@ import { WaterPass } from "./post/water";
 import { Backdrop } from "./scene/backdrop";
 import { LightRig } from "./scene/lights";
 import { NearCables } from "./scene/cables";
+import type { Mark, Overlay, Trace } from "./marks";
+import { Machines } from "./scene/machines";
 import { Station } from "./scene/station";
 import { BeaconBeam, LampCone, SeaMist, SunShafts } from "./fx/volumetrics";
 import type { TextureLibrary } from "./textures/library";
@@ -43,8 +46,15 @@ export interface ViewFrame {
   devices: { lamp: boolean; beacon: boolean; handLamp: boolean };
   minute: number;
   tick: number;
-  openContainer: "crate" | "locker" | null;
+  openContainer: string | null;
   focusId: string | null;
+  station: StationState;
+  /** Everything that can be walked up to, for the focus marker and the pointer. */
+  targets: readonly FixtureSpec[];
+  lampLit: boolean;
+  overlay: Overlay;
+  marks: readonly Mark[];
+  trace: Trace | null;
   /** True for one frame when the figure reaches for something. */
   reached: boolean;
   dt: number;
@@ -53,6 +63,8 @@ export interface ViewFrame {
   showGrid: boolean;
 }
 
+/** How far behind the walking plane the cables and pipes hang, in cells. */
+const BACK_WALL_DEPTH = 2.6;
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 
 function environment(renderer: THREE.WebGLRenderer): THREE.Texture {
@@ -123,6 +135,8 @@ export class GameView {
   private readonly shafts: SunShafts;
   private readonly mist: SeaMist;
   private readonly cables: NearCables;
+  private readonly machines: Machines;
+  private targets: readonly FixtureSpec[] = DECK.fixtures;
   private readonly envMap: THREE.Texture;
   private cameraState: CameraState | null = null;
   private grid: THREE.Group | null = null;
@@ -159,9 +173,11 @@ export class GameView {
     this.shafts = new SunShafts(this.mats);
     this.mist = new SeaMist(this.mats);
     this.cables = new NearCables(this.mats);
+    this.machines = new Machines(this.mats);
 
     this.scene.add(
       this.station.root,
+      this.machines.root,
       this.watchkeeper.root,
       this.lights.group,
       this.lampCone.group,
@@ -214,7 +230,18 @@ export class GameView {
   }
 
   pickAt(point: { x: number; y: number }): string | null {
-    return pickFixture(DECK.fixtures, this.cameraCentre, point);
+    return pickFixture(this.targets, this.cameraCentre, point);
+  }
+
+  /** The station cell under a picture point, on the wall where the lines and machines are. */
+  cellAt(point: { x: number; y: number }): { x: number; y: number } {
+    const camera = this.cameraCentre;
+    // The downward look draws the back wall a little high.
+    const lean = BACK_WALL_DEPTH * Math.tan(CAMERA_PITCH) * TILE_PX;
+    return {
+      x: Math.floor((camera.x + point.x - LOGICAL_WIDTH / 2) / TILE_PX),
+      y: Math.floor((camera.y + point.y - LOGICAL_HEIGHT / 2 + lean) / TILE_PX),
+    };
   }
 
   render(frame: ViewFrame): void {
@@ -275,17 +302,28 @@ export class GameView {
     this.lights.update({
       daylight: light,
       target: focus,
-      lamp: frame.devices.lamp,
+      lamp: frame.lampLit,
       beacon: frame.devices.beacon,
       handLamp: frame.devices.handLamp && motion.mode !== "ladder",
       handPosition: hand,
       facing: motion.facing,
       dt,
     });
+    this.targets = frame.targets;
+    this.machines.update({
+      station: frame.station,
+      overlay: frame.overlay,
+      marks: frame.marks,
+      trace: frame.trace,
+      dt,
+      time,
+      reducedMotion: frame.reducedMotion,
+    });
     this.station.update({
       motion,
-      focusId: frame.focusId,
+      focus: frame.targets.find((t) => t.id === frame.focusId) ?? null,
       lamp: frame.devices.lamp,
+      lampLit: frame.lampLit,
       beacon: frame.devices.beacon,
       openContainer: frame.openContainer,
       minute,

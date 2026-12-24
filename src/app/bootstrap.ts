@@ -11,7 +11,16 @@ import { padFromGamepad } from "../input/gamepad";
 import { loadSettings, storeSettings } from "../platform/web/preferences";
 import type { Settings } from "../platform/settings";
 import { chunkOfCell, CHUNK_SIZE } from "../sim/grid/chunks";
-import { IDLE_INPUT, type TickInput, type WorldEvent } from "../sim/world";
+import { activeWork } from "../sim/station/work";
+import {
+  ENV_TICKS,
+  IDLE_INPUT,
+  workerOf,
+  worldTargets,
+  type TickInput,
+  type World,
+  type WorldEvent,
+} from "../sim/world";
 import { GameUi } from "../ui/GameUi";
 import { GameView } from "../view/GameView";
 import { TextureLibrary } from "../view/textures/library";
@@ -39,6 +48,7 @@ const CONSUMED_KEYS = new Set([
   "F3",
   "F4",
   "F6",
+  "F7",
 ]);
 
 function cueFor(event: WorldEvent): CueId | null {
@@ -55,13 +65,31 @@ function cueFor(event: WorldEvent): CueId | null {
       return "rung";
     case "landed":
       return "land";
+    case "operated":
+      return "switch";
+    case "order_queued":
+    case "work_done":
+    case "crafted":
+    case "craft_started":
+      return "transfer";
+    case "work_blocked":
+      return "deny";
+    case "station_opened":
+    case "inspect_opened":
+      return "crate";
     default:
       return null;
   }
 }
 
+const lampLit = (world: World) =>
+  world.devices.lamp && world.station.devices.some((d) => d.kind === "lamp" && d.powered);
+
 const reaches = (event: WorldEvent) =>
   event.type === "container_opened" ||
+  event.type === "station_opened" ||
+  event.type === "operated" ||
+  event.type === "order_queued" ||
   (event.type === "device_toggled" && event.device !== "handLamp") ||
   (event.type === "rejected" && event.reason === "locked");
 
@@ -70,7 +98,7 @@ export async function createGame(root: HTMLElement, restart: () => void): Promis
   const textures = new TextureLibrary();
   await textures.loadOverrides(new URL("assets/textures/manifest.json", document.baseURI).href);
 
-  const session = new Session({ record: import.meta.env.DEV });
+  const session = new Session({ record: import.meta.env.DEV, audit: import.meta.env.DEV });
   const view = new GameView(textures, session.world.grid);
   root.replaceChildren(view.canvas);
 
@@ -86,6 +114,7 @@ export async function createGame(root: HTMLElement, restart: () => void): Promis
     settings.renderMode,
   );
   let reached = false;
+  let working = 0;
   let showGrid = false;
   let pointerTarget: string | null = null;
 
@@ -123,8 +152,16 @@ export async function createGame(root: HTMLElement, restart: () => void): Promis
     handler: (event: WindowEventMap[K]) => void,
   ) => addEventListener(type, handler, { signal: listeners.signal });
 
+  const SEARCH_KEYS = new Set(["Escape", "Enter", "NumpadEnter", "ArrowUp", "ArrowDown"]);
   on("keydown", (event) => {
     if (event.ctrlKey || event.metaKey || event.altKey) return;
+    // Typing in a search box is typing, not playing.
+    if (event.target instanceof HTMLInputElement) {
+      if (!SEARCH_KEYS.has(event.code)) return;
+      event.preventDefault();
+      if (!event.repeat) ui.handleKey(event.code);
+      return;
+    }
     const bound = Object.values(input.bindings).some((b) => b.keys.includes(event.code));
     if (bound || CONSUMED_KEYS.has(event.code) || (ui.isOpen && event.code === "Enter")) {
       event.preventDefault();
@@ -147,8 +184,19 @@ export async function createGame(root: HTMLElement, restart: () => void): Promis
     "pointerdown",
     (event) => {
       mixer.unlock();
-      if (event.button === 2) return input.press("back");
       const point = toLogical(event.clientX, event.clientY, viewport);
+      if (ui.building) {
+        input.source = "pointer";
+        if (event.button === 2) {
+          if (!ui.buildCancel()) ui.close();
+        } else if (event.button === 0 && point) {
+          const cell = view.cellAt(point);
+          ui.buildHover(cell.x, cell.y);
+          ui.buildApply();
+        }
+        return;
+      }
+      if (event.button === 2) return input.press("back");
       if (event.button !== 0 || !point) return;
       const id = view.pickAt(point);
       if (!id) return;
@@ -161,6 +209,14 @@ export async function createGame(root: HTMLElement, restart: () => void): Promis
     "pointermove",
     (event) => {
       const point = toLogical(event.clientX, event.clientY, viewport);
+      if (ui.building) {
+        view.canvas.style.cursor = "crosshair";
+        if (point) {
+          const cell = view.cellAt(point);
+          ui.buildHover(cell.x, cell.y);
+        }
+        return;
+      }
       view.canvas.style.cursor = point && view.pickAt(point) ? "pointer" : "default";
     },
     { signal: listeners.signal },
@@ -206,11 +262,19 @@ export async function createGame(root: HTMLElement, restart: () => void): Promis
       if (input.takePressed("devGrid")) showGrid = !showGrid;
       if (input.takePressed("devDusk")) session.dispatch({ kind: "devAdvanceToDusk" }, "debug");
       if (input.takePressed("devReset")) session.dispatch({ kind: "devReset" }, "debug");
+      // One environment step at a time while the world is halted on a fault.
+      if (input.takePressed("devStep") && session.fault) {
+        for (let i = 0; i < ENV_TICKS; i += 1) session.step(IDLE_INPUT);
+        console.warn("stepped", session.fault, session.world.station.ledger);
+      }
     }
     if (!ui.isOpen) {
       if (input.takePressed("inventory")) ui.openItems(null);
       else if (input.takePressed("back") || input.takePressed("pause")) ui.openPause();
+      else if (input.takePressed("inspect")) ui.inspectFocus();
+      else if (input.takePressed("build")) ui.openBuild();
       else {
+        if (input.takePressed("overlay")) ui.cycleOverlay();
         (["quick1", "quick2", "quick3", "quick4", "quick5"] as const).forEach((action, i) => {
           if (input.takePressed(action)) ui.useQuick(i);
         });
@@ -268,7 +332,7 @@ export async function createGame(root: HTMLElement, restart: () => void): Promis
   let published = "";
 
   const publish = () => {
-    const { motion, devices } = session.world;
+    const { motion, devices, station } = session.world;
     const calendar = session.world.calendar.snapshot();
     const column = Math.floor(motion.x / TILE_SUB);
     const floor = DECK.floors.find(
@@ -281,6 +345,14 @@ export async function createGame(root: HTMLElement, restart: () => void): Promis
       lamp: String(devices.lamp),
       beacon: String(devices.beacon),
       handLamp: String(devices.handLamp),
+      fan: station.devices.some((d) => d.id === "fan.aft" && d.kind === "fan" && d.powered)
+        ? "on"
+        : "off",
+      // Aft bay oxygen in per mille, as its gauge reads it.
+      aft: String(
+        station.devices.flatMap((d) => (d.kind === "gauge" ? [d.reading.oxygen] : []))[0] ?? "",
+      ),
+      jobs: String(station.orders.length),
       day: String(calendar.day),
       minute: String(calendar.minute),
       panel: ui.panelKind,
@@ -337,6 +409,14 @@ export async function createGame(root: HTMLElement, restart: () => void): Promis
     pollPad();
     globalActions();
     session.frame(elapsed, sample);
+    // The figure keeps reaching while there is work in hand.
+    if (!ui.isOpen && activeWork(session.world.station, workerOf(session.world))) {
+      working += dt;
+      if (working > 0.55) {
+        working = 0;
+        reached = true;
+      }
+    }
 
     const world = session.world;
     const calendar = world.calendar.snapshot();
@@ -349,6 +429,10 @@ export async function createGame(root: HTMLElement, restart: () => void): Promis
       tick: asTick(world.tick),
       openContainer: ui.openContainer,
       focusId: ui.isOpen ? null : world.focusId,
+      station: world.station,
+      targets: worldTargets(world),
+      lampLit: lampLit(world),
+      ...ui.viewState(),
       reached,
       dt,
       time,

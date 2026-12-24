@@ -1,5 +1,11 @@
 /** Preferences only. Game saves arrive in M7; nothing here can change the world. */
-import { ACTIONS, RECOVERY_KEY, restoreDefaults, type Bindings } from "../input/bindings";
+import {
+  ACTIONS,
+  RECOVERY_KEY,
+  restoreDefaults,
+  type Action,
+  type Bindings,
+} from "../input/bindings";
 import type { RenderMode } from "../view/viewport";
 
 export const TEXT_SCALES = [0.85, 1, 1.25, 1.5] as const;
@@ -52,13 +58,27 @@ export function parseSettings(raw: string | null, reducedMotion = false): Settin
   }
   const bindings = record.bindings;
   if (typeof bindings === "object" && bindings !== null) {
+    const chosen = new Set<Action>();
     for (const action of ACTIONS) {
       const entry = (bindings as Record<string, unknown>)[action];
       if (typeof entry !== "object" || entry === null) continue;
       const { keys, buttons } = entry as Record<string, unknown>;
       if (isStringList(keys) && isButtonList(buttons)) {
         settings.bindings[action] = { keys: [...keys], buttons: [...buttons] };
+        chosen.add(action);
       }
+    }
+    // Actions added since the preference was saved must not steal a key already in use.
+    const taken = [...chosen].map((a) => settings.bindings[a]);
+    const keys = new Set(taken.flatMap((b) => b.keys));
+    const buttons = new Set(taken.flatMap((b) => b.buttons));
+    for (const action of ACTIONS) {
+      if (chosen.has(action)) continue;
+      const fresh = settings.bindings[action];
+      settings.bindings[action] = {
+        keys: fresh.keys.filter((k) => !keys.has(k)),
+        buttons: fresh.buttons.filter((b) => !buttons.has(b)),
+      };
     }
     if (!settings.bindings.back.keys.includes(RECOVERY_KEY)) {
       settings.bindings.back.keys.unshift(RECOVERY_KEY);

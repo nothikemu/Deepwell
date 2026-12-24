@@ -1,5 +1,7 @@
 /** Movement defaults in logical pixels per second (and per second squared). */
 export const WALK_SPEED = 92;
+/** Pushing through deep water. */
+export const WADE_SPEED = 55.2;
 export const CLIMB_SPEED = 64;
 export const GROUND_ACCEL = 780;
 export const BRAKING = 950;

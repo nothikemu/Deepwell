@@ -37,4 +37,6 @@ Models are assembled in code in `src/view/models/` from boxes, cylinders and tub
 (`watchkeeper.ts`) steps poses at pixel-art rates: idle 4 frames at 4 fps, walk 8 at 10 fps, climb
 6 tied to distance, land 3, reach 4. Bean and the residents arrive in M4.
 
-Item icons are 16 × 16 pixel grids in `src/content/items.ts`.
+Machines, pipes, cables, loose water, haze and build marks are drawn by
+`src/view/scene/machines.ts` from the station state. Item icons are 16 × 16 pixel shapes in
+`src/content/icons.ts`, recoloured per item.

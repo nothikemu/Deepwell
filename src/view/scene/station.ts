@@ -14,7 +14,7 @@ import { buildSeabed } from "../models/seabed";
 import { buildStructure, type StructureResult } from "../models/structure";
 import type { MotionState } from "../../sim/motion/motion";
 import { TILE_PX, subToPx } from "../../core/units";
-import { DECK, type FixtureKind } from "../../content/deck";
+import { type FixtureKind, type FixtureSpec } from "../../content/deck";
 import { INTERIOR_WALL } from "../models/interiors";
 
 const MARKER_HEIGHT: Record<FixtureKind, number> = {
@@ -22,14 +22,23 @@ const MARKER_HEIGHT: Record<FixtureKind, number> = {
   switch: 2.35,
   locker: 3.3,
   gate: 2.6,
+  press: 3.2,
+  bench: 2.3,
+  chest: 2.1,
+  door: 2.9,
+  lever: 2.6,
+  machine: 2.5,
+  segment: 2.5,
 };
 
 export interface StationFrame {
   motion: MotionState;
-  focusId: string | null;
+  focus: FixtureSpec | null;
   lamp: boolean;
+  /** The switch is on and the lamp is getting power. */
+  lampLit: boolean;
   beacon: boolean;
-  openContainer: "crate" | "locker" | null;
+  openContainer: string | null;
   minute: number;
   night: number;
   time: number;
@@ -108,14 +117,14 @@ export class Station {
     for (const material of this.interiorWalls) {
       material.emissiveIntensity = 0.035 + (1 - frame.night) * 0.09;
     }
-    const fixture = DECK.fixtures.find((f) => f.id === frame.focusId);
+    const fixture = frame.focus;
     this.marker.visible = Boolean(fixture);
     if (fixture) {
-      this.marker.position.set(
-        fixture.column + 0.5,
-        -fixture.floorRow + MARKER_HEIGHT[fixture.kind] + Math.sin(time * 5) * 0.07,
-        0.2,
-      );
+      const height =
+        fixture.top === undefined
+          ? -fixture.floorRow + MARKER_HEIGHT[fixture.kind]
+          : -fixture.top + 0.4;
+      this.marker.position.set(fixture.column + 0.5, height + Math.sin(time * 5) * 0.07, 1.2);
       this.marker.rotation.y = time * 2;
     }
 
@@ -145,11 +154,11 @@ export class Station {
 
     this.habitation.bulb.emissiveIntensity = approach(
       this.habitation.bulb.emissiveIntensity,
-      frame.lamp ? 3.2 : 0,
+      frame.lampLit ? 3.2 : 0,
       12,
       dt,
     );
-    this.glass.emissiveIntensity = frame.lamp ? 0.02 + frame.night * 0.05 : 0;
+    this.glass.emissiveIntensity = frame.lampLit ? 0.02 + frame.night * 0.05 : 0;
     ex.beaconBulb.emissiveIntensity = frame.beacon ? 0.7 + frame.night * 2.6 : 0.03;
     this.structure.signalGlow.emissiveIntensity = 0.5 + frame.night * 2.2;
 

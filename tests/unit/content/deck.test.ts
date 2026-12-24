@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { DECK } from "../../../src/content/deck";
-import { ITEMS, validateItems } from "../../../src/content/items";
+import { getItem, ITEMS, validateItems } from "../../../src/content/items";
+import { SPARES } from "../../../src/content/station";
 import { validateDeck } from "../../../src/sim/grid/deckValidation";
 import { buildDeckGrid } from "../../../src/sim/grid/buildGrid";
 import { CellFlag } from "../../../src/sim/grid/Grid";
@@ -40,7 +41,20 @@ describe("authored deck plan", () => {
 describe("item registry", () => {
   it("has unique ids, positive stack limits and a 16x16 icon for every item", () => {
     expect(validateItems(ITEMS)).toEqual([]);
-    expect(ITEMS.map((item) => item.id)).toEqual(["I001", "I002", "I003", "I121"]);
+    expect(ITEMS.map((item) => item.id)).toEqual(
+      expect.arrayContaining(["I001", "I002", "I003", "I121"]),
+    );
+  });
+
+  it("fills no container past a stack limit", () => {
+    for (const { item, count } of [...DECK.crate, ...SPARES]) {
+      expect(count, item).toBeLessThanOrEqual(getItem(item).stackLimit);
+    }
+  });
+
+  it("stacks cable and pipe parts like other parts, and machine kits to five", () => {
+    expect(getItem("I405").stackLimit).toBe(50);
+    expect(getItem("I175").stackLimit).toBe(5);
   });
 
   it("keeps tools to a single unit", () => {

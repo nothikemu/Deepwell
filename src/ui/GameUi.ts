@@ -17,15 +17,47 @@ import {
 } from "../input/bindings";
 import type { InputState } from "../input/InputState";
 import { TEXT_SCALES, type Settings } from "../platform/settings";
-import { phaseOfMinute } from "../sim/calendar";
-import type { ContainerId, SlotRef, Stack } from "../sim/inventory/inventory";
+import { placeableFor } from "../content/utilities";
+import { phaseOfMinute, TICKS_PER_MINUTE } from "../sim/calendar";
+import { countItem, type ContainerId, type SlotRef, type Stack } from "../sim/inventory/inventory";
+import { reachable } from "../sim/interaction/interaction";
+import { alerts, roomReadout } from "../sim/station/inspect";
+import { BANK_CAPACITY, devicesOf } from "../sim/station/state";
+import { activeWork, reserved, type CraftStation } from "../sim/station/work";
+import { ENV_TICKS, IDLE_INPUT, workerOf, worldTargets } from "../sim/world";
+import { OVERLAYS, type Mark, type Overlay, type Trace } from "../view/marks";
 import type { Viewport } from "../view/viewport";
+import { el } from "./dom";
 import { moveFocus, type Direction } from "./gridNav";
 import { captionFor, countOf } from "./messages";
+import {
+  buildTools,
+  cursorMark,
+  orderAt,
+  orderMarks,
+  predictBuild,
+  removableAt,
+  searchRecipes,
+  type Tool,
+} from "./planning";
+import {
+  craftDetail,
+  renderBuild,
+  renderCraft,
+  renderInspect,
+  renderOverview,
+  renderRecipes,
+  type PanelKit,
+} from "./stationPanels";
+import { inspect } from "../sim/station/inspect";
 
 type Panel =
   | { kind: "none" }
-  | { kind: "items"; container: "crate" | "locker" | null }
+  | { kind: "items"; container: ContainerId | null }
+  | { kind: "craft"; station: CraftStation; query: string }
+  /** A device id, "segment:<id>" or "overview". */
+  | { kind: "inspect"; target: string; confirm: boolean }
+  | { kind: "build"; x: number; y: number; tool: number; rotation: number }
   | { kind: "pause" }
   | { kind: "settings" }
   | { kind: "controls"; capturing: Action | null };
@@ -53,6 +85,9 @@ const ACTION_NAMES: Record<Action, string> = {
   inventory: "Pack",
   back: "Back and close",
   lamp: "Hand lamp",
+  inspect: "Inspect",
+  build: "Build",
+  overlay: "Station overlay",
   quick1: "Quick slot 1",
   quick2: "Quick slot 2",
   quick3: "Quick slot 3",
@@ -65,6 +100,7 @@ const ACTION_NAMES: Record<Action, string> = {
   devGrid: "Collision overlay",
   devDusk: "Skip to dusk",
   devReset: "Return to spawn",
+  devStep: "Step once while halted",
 };
 const DIRECTIONS: Record<string, Direction> = {
   ArrowLeft: "left",
@@ -76,23 +112,23 @@ const DIRECTIONS: Record<string, Direction> = {
   ArrowDown: "down",
   KeyS: "down",
 };
+const OVERLAY_NAMES: Record<Overlay, string> = {
+  off: "Off",
+  air: "Air",
+  power: "Power",
+  water: "Water",
+  signal: "Command wire",
+};
+/** How far the build cursor may stray from the figure, in cells. */
+const CURSOR_REACH = { x: 18, up: 10, down: 3 };
 const PAD_DIRECTIONS: Record<number, Direction> = { 12: "up", 13: "down", 14: "left", 15: "right" };
 const CONTAINER_NAMES: Record<ContainerId, string> = {
   pack: "Pack",
   locker: "Your locker",
   crate: "Supply crate",
+  spares: "Spares chest",
+  strainer: "Salvage strainer",
 };
-
-function el<K extends keyof HTMLElementTagNameMap>(
-  tag: K,
-  className = "",
-  text = "",
-): HTMLElementTagNameMap[K] {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  if (text) node.textContent = text;
-  return node;
-}
 
 function iconUrl(item: ItemDefinition): string {
   const canvas = el("canvas");
@@ -119,7 +155,7 @@ export interface HudState {
   beacon: boolean;
 }
 
-export class GameUi {
+export class GameUi implements PanelKit {
   readonly root = el("div", "stage-ui");
   perfVisible = false;
   private panel: Panel = { kind: "none" };
@@ -129,6 +165,7 @@ export class GameUi {
   private rows: string[][] = [];
   private notice = "";
   private selectedQuick = 0;
+  private overlayMode: Overlay = "off";
   /** Restarting loses progress, so it takes a second press. */
   private confirmRestart = false;
 
@@ -138,12 +175,16 @@ export class GameUi {
   private readonly prompt = el("div", "prompt");
   private readonly captions = el("div", "captions");
   private readonly perf = el("pre", "perf");
+  private readonly status = el("div", "status-line");
+  private readonly working = el("div", "working");
+  private readonly fault = el("div", "fault");
   private readonly assets = el("div", "assets");
   private readonly layer = el("div", "panel-layer");
   private readonly icons = new Map<ItemId, string>(ITEMS.map((item) => [item.id, iconUrl(item)]));
   private active: { text: string; until: number }[] = [];
   private now = 0;
   private hudKey = "";
+  private statusKey = "";
   private readonly unsubscribe: () => void;
 
   constructor(
@@ -159,7 +200,14 @@ export class GameUi {
     this.layer.hidden = true;
     this.perf.hidden = true;
     this.assets.hidden = true;
+    this.status.setAttribute("aria-live", "polite");
+    this.working.hidden = true;
+    this.fault.hidden = true;
+    this.fault.setAttribute("role", "alert");
     this.root.append(
+      this.fault,
+      this.status,
+      this.working,
       this.clock,
       this.hint,
       this.quick,
@@ -183,8 +231,59 @@ export class GameUi {
     return this.panel.kind === "items" ? (this.panel.container ?? "pack") : this.panel.kind;
   }
 
-  get openContainer(): "crate" | "locker" | null {
+  get openContainer(): ContainerId | null {
     return this.panel.kind === "items" ? this.panel.container : null;
+  }
+
+  get building(): boolean {
+    return this.panel.kind === "build";
+  }
+
+  get station() {
+    return this.session.world.station;
+  }
+
+  get inventory() {
+    return this.session.world.inventory;
+  }
+
+  addRow(ids: string[]): void {
+    this.rows.push(ids);
+  }
+
+  icon(item: ItemId): HTMLImageElement {
+    const image = el("img", "icon");
+    image.src = this.icons.get(item) ?? "";
+    image.alt = "";
+    return image;
+  }
+
+  /** What the picture should show on top of the world. */
+  viewState(): { overlay: Overlay; marks: Mark[]; trace: Trace | null } {
+    const marks = orderMarks(this.station);
+    let trace: Trace | null = null;
+    let overlay = this.overlayMode;
+    if (this.panel.kind === "build") {
+      const tool = this.tools()[this.panel.tool]!;
+      marks.push(
+        cursorMark(
+          this.station,
+          this.inventory,
+          tool,
+          this.panel.x,
+          this.panel.y,
+          this.panel.rotation,
+        ),
+      );
+      // Show the lines being laid while laying them.
+      const part = tool.kind === "place" ? placeableFor(tool.item) : null;
+      if (part?.type === "segment") {
+        overlay = part.medium === "bus" ? "power" : part.medium === "signal" ? "signal" : "water";
+      }
+    }
+    if (this.panel.kind === "inspect")
+      trace = inspect(this.station, this.panel.target)?.trace ?? null;
+    return { overlay, marks, trace };
   }
 
   get isCapturing(): boolean {
@@ -221,8 +320,10 @@ export class GameUi {
       const text = captionFor(event);
       if (text && (this.settings.captions || !flavour)) this.say(text);
       if (event.type === "container_opened") this.openItems(event.container);
+      if (event.type === "station_opened") this.openCraft(event.station);
+      if (event.type === "inspect_opened") this.openInspect(event.target);
     }
-    if (this.panel.kind === "items") this.render();
+    if (this.panel.kind === "items" || this.panel.kind === "inspect") this.render();
     this.hudKey = "";
   }
 
@@ -251,7 +352,121 @@ export class GameUi {
 
   // ---------------------------------------------------------------- panels
 
-  openItems(container: "crate" | "locker" | null): void {
+  openCraft(station: CraftStation): void {
+    this.panel = { kind: "craft", station, query: "" };
+    const recipes = searchRecipes(station, "");
+    const ready = recipes.find((r) =>
+      r.inputs.every(([id, count]) => countItem(this.inventory, id, "pack") >= count),
+    );
+    this.focus = `r:${(ready ?? recipes[0])?.output ?? ""}`;
+    this.enter("panel");
+  }
+
+  openInspect(target: string): void {
+    this.panel = { kind: "inspect", target, confirm: false };
+    this.focus = "i:minute";
+    this.enter("panel");
+  }
+
+  /** The inspect key: what you stand by, or the whole station. */
+  inspectFocus(): void {
+    const id = this.session.world.focusId;
+    const known = id !== null && inspect(this.station, id) !== null;
+    this.openInspect(known ? id : "overview");
+  }
+
+  cycleOverlay(): void {
+    const next = (OVERLAYS.indexOf(this.overlayMode) + 1) % OVERLAYS.length;
+    this.overlayMode = OVERLAYS[next]!;
+    this.say(`Overlay: ${OVERLAY_NAMES[this.overlayMode]}.`);
+    this.hudKey = "";
+  }
+
+  openBuild(item?: ItemId): void {
+    const worker = workerOf(this.session.world);
+    const found = buildTools(this.inventory).findIndex(
+      (t) => t.kind === "place" && t.item === item,
+    );
+    this.panel = {
+      kind: "build",
+      x: Math.floor(worker.x) + 1,
+      // Cable height, above the machines.
+      y: Math.floor(worker.y) - 3,
+      tool: Math.max(0, found),
+      rotation: 0,
+    };
+    this.focus = `t:${Math.max(0, found)}`;
+    this.enter("panel");
+  }
+
+  private tools(): Tool[] {
+    return buildTools(this.inventory);
+  }
+
+  /** Move the build cursor, keeping it near the figure and on screen. */
+  buildHover(x: number, y: number): void {
+    if (this.panel.kind !== "build") return;
+    const worker = workerOf(this.session.world);
+    const column = Math.floor(worker.x);
+    const feet = Math.floor(worker.y);
+    this.panel.x = Math.min(column + CURSOR_REACH.x, Math.max(column - CURSOR_REACH.x, x));
+    this.panel.y = Math.min(feet + CURSOR_REACH.down, Math.max(feet - CURSOR_REACH.up, y));
+    this.renderPrediction();
+  }
+
+  private renderPrediction(): void {
+    const line = this.layer.querySelector(".prediction");
+    if (!line || this.panel.kind !== "build") return;
+    const { x, y, rotation, tool } = this.panel;
+    const text = predictBuild(this.station, this.tools()[tool]!, x, y, rotation);
+    if (line.textContent !== text) line.textContent = text;
+  }
+
+  /** Use the chosen tool at the cursor. */
+  buildApply(): void {
+    if (this.panel.kind !== "build") return;
+    const { x, y, rotation } = this.panel;
+    const tool = this.tools()[this.panel.tool]!;
+    if (tool.kind === "place") {
+      this.dispatch({ kind: "build", item: tool.item, x, y, rotation });
+    } else if (tool.kind === "remove") {
+      const target = removableAt(this.station, x, y);
+      if (target) this.dispatch({ kind: "dismantle", ...target });
+      else this.say("Nothing here to take down.");
+    } else this.buildCancel();
+  }
+
+  /** Drop the newest waiting job under the cursor, if there is one. */
+  buildCancel(): boolean {
+    if (this.panel.kind !== "build") return false;
+    const order = orderAt(this.station, this.panel.x, this.panel.y);
+    if (!order) return false;
+    this.dispatch({ kind: "cancelOrder", order: order.id });
+    this.say("Job cancelled.");
+    return true;
+  }
+
+  private buildTurn(): void {
+    if (this.panel.kind !== "build") return;
+    this.panel.rotation = (this.panel.rotation + 1) % 4;
+    this.render();
+  }
+
+  private buildCycle(step: number): void {
+    if (this.panel.kind !== "build") return;
+    const count = this.tools().length;
+    this.panel.tool = (this.panel.tool + step + count) % count;
+    this.focus = `t:${this.panel.tool}`;
+    this.render();
+  }
+
+  private inReach(id: string): boolean {
+    const world = this.session.world;
+    const target = worldTargets(world).find((t) => t.id === id);
+    return target !== undefined && reachable(target, world.grid, world.motion);
+  }
+
+  openItems(container: ContainerId | null): void {
     this.panel = { kind: "items", container };
     this.held = null;
     this.split = null;
@@ -261,7 +476,7 @@ export class GameUi {
   }
 
   /** Start on something movable: the container's first stack, else the pack's first loose one. */
-  private firstUsefulSlot(container: "crate" | "locker" | null): string {
+  private firstUsefulSlot(container: ContainerId | null): string {
     const { containers } = this.session.world.inventory;
     const inside = container ? (containers[container]?.findIndex((s) => s !== null) ?? -1) : -1;
     if (container && inside >= 0) return `c:${container}:${inside}`;
@@ -281,7 +496,12 @@ export class GameUi {
     this.session.pause(reason);
     this.input.suppressHeld();
     this.layer.hidden = false;
+    // Build mode keeps the station in view and lets the pointer through to it.
+    this.layer.classList.toggle("see-through", this.panel.kind === "build");
+    this.layer.classList.toggle("side", this.panel.kind === "inspect");
+    this.root.classList.toggle("menu", reason === "menu");
     this.render();
+    this.hudKey = "";
   }
 
   close(): void {
@@ -290,6 +510,7 @@ export class GameUi {
     this.split = null;
     this.layer.hidden = true;
     this.layer.replaceChildren();
+    this.root.classList.remove("menu");
     this.session.resume("panel");
     this.session.resume("menu");
     this.input.suppressHeld();
@@ -306,6 +527,10 @@ export class GameUi {
 
   private back(): void {
     switch (this.panel.kind) {
+      case "craft":
+      case "inspect":
+      case "build":
+        return this.close();
       case "items":
         if (this.split) this.split = null;
         else if (this.held) this.held = null;
@@ -329,11 +554,14 @@ export class GameUi {
     if (!this.isOpen) return;
     const bindings = this.input.bindings;
     if (this.panel.kind === "controls" && this.panel.capturing) return this.captureKey(code);
+    if (this.panel.kind === "build") return this.buildKey(code);
+    if (this.panel.kind === "craft" && this.focus === "f:search") return this.searchKey(code);
     if (bindings.back.keys.includes(code)) return this.back();
     if (bindings.inventory.keys.includes(code)) {
       return this.panel.kind === "items" ? this.close() : this.back();
     }
     if (bindings.pause.keys.includes(code) && this.panel.kind === "pause") return this.close();
+    if (bindings.inspect.keys.includes(code) && this.panel.kind === "inspect") return this.close();
     const direction = DIRECTIONS[code];
     if (direction) return this.navigate(direction);
     if (
@@ -353,14 +581,74 @@ export class GameUi {
       this.assignQuick(Number(code.slice(5)) - 1, this.focusedRef());
   }
 
+  private buildKey(code: string): void {
+    const bindings = this.input.bindings;
+    if (bindings.back.keys.includes(code) || bindings.build.keys.includes(code))
+      return this.close();
+    const direction = DIRECTIONS[code];
+    if (direction && this.panel.kind === "build") {
+      const dx = direction === "left" ? -1 : direction === "right" ? 1 : 0;
+      const dy = direction === "up" ? -1 : direction === "down" ? 1 : 0;
+      return this.buildHover(this.panel.x + dx, this.panel.y + dy);
+    }
+    if (code === "KeyR") return this.buildTurn();
+    if (code === "KeyQ") return this.buildCycle(-1);
+    if (code === "KeyE" || code === "Tab") return this.buildCycle(1);
+    if (code === "Enter" || code === "Space" || code === "NumpadEnter") return this.buildApply();
+    if (code === "KeyC" || code === "Delete" || code === "Backspace") {
+      if (!this.buildCancel()) this.say("No waiting job under the cursor.");
+      return;
+    }
+    if (code === "KeyX") {
+      const tool = this.tools().findIndex((t) => t.kind === "remove");
+      if (this.panel.kind === "build") this.panel.tool = tool;
+      this.buildApply();
+      this.render();
+    }
+  }
+
+  /** Keys that act while the recipe search box has the cursor; letters are typed into it. */
+  private searchKey(code: string): void {
+    if (code === "Escape") {
+      const box = this.layer.querySelector<HTMLInputElement>("input.search");
+      if (this.panel.kind === "craft" && box?.value) {
+        this.panel.query = "";
+        return this.render();
+      }
+      return this.close();
+    }
+    if (code === "Enter" || code === "ArrowDown" || code === "NumpadEnter") this.navigate("down");
+  }
+
   handlePadButton(button: number): void {
     if (!this.isOpen) return;
     if (this.panel.kind === "controls" && this.panel.capturing) return this.captureButton(button);
+    if (this.panel.kind === "build") {
+      if (button === 0) return this.buildApply();
+      if (button === 1) return this.close();
+      if (button === 2) {
+        const tool = this.tools().findIndex((t) => t.kind === "remove");
+        this.panel.tool = tool;
+        this.buildApply();
+        return this.render();
+      }
+      if (button === 3) return this.buildTurn();
+      if (button === 4) return this.buildCycle(-1);
+      if (button === 5) return this.buildCycle(1);
+      const way = PAD_DIRECTIONS[button];
+      if (way)
+        this.buildKey(
+          { up: "ArrowUp", down: "ArrowDown", left: "ArrowLeft", right: "ArrowRight" }[way],
+        );
+      return;
+    }
     const direction = PAD_DIRECTIONS[button];
     if (direction) return this.navigate(direction);
     if (button === 0) return this.activate(this.focus);
     if (button === 1) return this.back();
     if (button === 9) return this.close();
+    const inspecting = this.panel.kind === "inspect";
+    if (inspecting && this.input.bindings.inspect.buttons.includes(button)) return this.close();
     if (this.panel.kind !== "items" || this.split) return;
     if (button === 2) this.moveAcross(this.focusedRef());
     else if (button === 3) this.startSplit(this.focusedRef());
@@ -383,10 +671,18 @@ export class GameUi {
     this.focus = moveFocus(this.rows, this.focus, direction);
     this.applyFocus();
     this.renderInfo();
+    this.renderPrediction();
   }
 
   private activate(id: string): void {
     const [type, a] = id.split(":");
+    if (type === "r") return this.craft(a as ItemId);
+    if (type === "o") return this.openInspect(id.slice(2));
+    if (type === "i") return this.inspectAction(a!);
+    if (type === "t" && this.panel.kind === "build") {
+      this.panel.tool = Number(a);
+      return this.render();
+    }
     if (type === "c" || type === "p") return this.pickOrPlace(this.refOf(id)!);
     if (type === "q") return this.activateQuick(Number(a));
     if (type === "s") return this.changeSetting(id, 1);
@@ -414,6 +710,12 @@ export class GameUi {
         return this.render();
       case "back":
         return this.back();
+      case "done":
+        return this.close();
+      case "cancelJob":
+        if (this.panel.kind === "craft")
+          this.dispatch({ kind: "cancelCraft", station: this.panel.station });
+        return;
       case "defaults":
         this.changeSettings({ bindings: restoreDefaults() });
         this.notice = "Default controls restored.";
@@ -438,6 +740,91 @@ export class GameUi {
       default:
         return;
     }
+  }
+
+  // ---------------------------------------------------------------- station actions
+
+  private craft(output: ItemId): void {
+    if (this.panel.kind !== "craft") return;
+    const station = this.panel.station;
+    if (this.dispatch({ kind: "craft", station, output })) this.close();
+  }
+
+  private inspectAction(action: string): void {
+    if (this.panel.kind !== "inspect") return;
+    const target = this.panel.target;
+    const device = this.station.devices.find((d) => d.id === target);
+    const segment = this.station.segments.find((s) => `segment:${s.id}` === target);
+    const on = segment ? { segment: segment.id } : { device: target };
+    switch (action) {
+      case "auto":
+      case "run":
+      case "stop": {
+        const control = action === "auto" ? "auto" : action === "run" ? "on" : "off";
+        if (this.dispatch({ kind: "setFan", device: target, control })) this.letRun(ENV_TICKS);
+        return;
+      }
+      case "rank": {
+        if (device?.kind !== "fan") return;
+        if (this.dispatch({ kind: "setRank", device: target, rank: (device.rank + 1) % 4 }))
+          this.render();
+        return;
+      }
+      case "delay": {
+        if (device?.kind !== "fan") return;
+        // Step through no delay, about 4, 8 and 15 seconds.
+        const steps = [0, 25, 50, 100];
+        const next = steps[(steps.indexOf(device.controller.delay) + 1) % steps.length] ?? 0;
+        if (this.dispatch({ kind: "setDelay", device: target, delay: next })) this.render();
+        return;
+      }
+      case "high-down":
+      case "high-up":
+      case "low-down":
+      case "low-up": {
+        if (device?.kind !== "gauge") return;
+        const [which, way] = action.split("-");
+        const step = way === "up" ? 2 : -2;
+        const { low, high } = device.rule;
+        const rule = which === "high" ? { low, high: high + step } : { low: low + step, high };
+        if (this.dispatch({ kind: "setRule", device: target, ...rule })) this.letRun(ENV_TICKS);
+        return;
+      }
+      case "toggle":
+        if (this.dispatch({ kind: "operate", target })) this.letRun(ENV_TICKS);
+        return;
+      case "rotate":
+        if (this.dispatch({ kind: "rotate", ...on })) this.close();
+        return;
+      case "repair":
+        if (segment && this.dispatch({ kind: "repair", segment: segment.id })) this.close();
+        return;
+      case "dismantle":
+        if (device && !this.panel.confirm) {
+          this.panel.confirm = true;
+          return this.render();
+        }
+        if (this.dispatch({ kind: "dismantle", ...on })) this.close();
+        return;
+      case "cause": {
+        const faulty = inspect(this.station, target)?.trace?.faulty;
+        if (faulty !== null && faulty !== undefined) this.openInspect(`segment:${faulty}`);
+        return;
+      }
+      case "minute":
+        return this.letRun(TICKS_PER_MINUTE);
+      case "overview":
+        return this.openInspect("overview");
+      default:
+        return;
+    }
+  }
+
+  /** Let a little time pass while a panel is open, so a change can be seen to work. */
+  private letRun(ticks: number): void {
+    // A halted station stays halted.
+    for (let i = 0; i < ticks && !this.session.fault; i += 1) this.session.step(IDLE_INPUT);
+    this.render();
   }
 
   // ---------------------------------------------------------------- inventory actions
@@ -568,7 +955,10 @@ export class GameUi {
     const stack = inventory.containers.pack?.find((s) => s?.id === id) ?? null;
     if (!stack) return this.say(`Quick slot ${index + 1} is empty.`);
     if (stack.item === "I121") return this.input.press("lamp");
-    this.say(`${countOf(stack.count, getItem(stack.item).name)}. Nothing needs it yet.`);
+    if (placeableFor(stack.item)) return this.openBuild(stack.item);
+    this.say(
+      `${countOf(stack.count, getItem(stack.item).name)}. Stand by the fault or station that needs it.`,
+    );
   }
 
   cycleSelectedQuick(step: number): void {
@@ -633,11 +1023,7 @@ export class GameUi {
 
   // ---------------------------------------------------------------- rendering
 
-  private cell(
-    id: string,
-    className: string,
-    onActivate = () => this.activate(id),
-  ): HTMLButtonElement {
+  cell(id: string, className: string, onActivate = () => this.activate(id)): HTMLButtonElement {
     const button = el("button", className);
     button.dataset.id = id;
     button.tabIndex = -1;
@@ -697,13 +1083,13 @@ export class GameUi {
     return grid;
   }
 
-  private button(id: string, label: string): HTMLButtonElement {
+  button(id: string, label: string): HTMLButtonElement {
     const button = this.cell(id, "action");
     button.textContent = label;
     return button;
   }
 
-  private buttonRow(entries: [string, string][]): HTMLDivElement {
+  buttonRow(entries: [string, string][]): HTMLDivElement {
     const row = el("div", "row");
     this.rows.push(entries.map(([id]) => id));
     row.append(...entries.map(([id, label]) => this.button(id, label)));
@@ -720,6 +1106,32 @@ export class GameUi {
       case "items":
         this.renderItems(panel, this.panel.container);
         break;
+      case "craft": {
+        const state = this.panel;
+        renderCraft(this, panel, state.station, state.query, (query, list) => {
+          state.query = query;
+          this.rows = this.rows.filter((row) => !row[0]?.startsWith("r:"));
+          const close = this.rows.pop()!;
+          renderRecipes(this, list, state.station, query);
+          this.rows.push(close);
+          this.focus = "f:search";
+        });
+        break;
+      }
+      case "inspect":
+        if (this.panel.target === "overview") renderOverview(this, panel);
+        else
+          renderInspect(this, panel, this.panel.target, {
+            inReach: this.inReach(this.panel.target),
+            confirm: this.panel.confirm,
+          });
+        break;
+      case "build": {
+        const tools = this.tools();
+        this.panel.tool = Math.min(this.panel.tool, tools.length - 1);
+        renderBuild(this, panel, tools, this.panel.tool, this.buildHints());
+        break;
+      }
       case "pause":
         panel.append(
           el("h2", "", "Paused"),
@@ -753,13 +1165,17 @@ export class GameUi {
     this.renderInfo();
   }
 
-  private renderItems(panel: HTMLElement, container: "crate" | "locker" | null): void {
+  private buildHints(): string {
+    return this.input.source === "gamepad"
+      ? "D-pad aim · A place · X take down · Y turn · LB RB part · B done"
+      : "Arrows aim · Enter place · Q E part · R turn · X take down · C cancel job · B done";
+  }
+
+  private renderItems(panel: HTMLElement, container: ContainerId | null): void {
     panel.classList.add("items");
     if (container) {
-      panel.append(
-        el("h2", "", CONTAINER_NAMES[container]),
-        this.grid(container, "c", container === "locker" ? 4 : 3),
-      );
+      const columns = container === "locker" ? 4 : container === "spares" ? 8 : 3;
+      panel.append(el("h2", "", CONTAINER_NAMES[container]), this.grid(container, "c", columns));
     }
     panel.append(el(container ? "h3" : "h2", "", "Pack"), this.grid("pack", "p", 6));
 
@@ -893,12 +1309,19 @@ export class GameUi {
 
   private renderInfo(id = this.focus): void {
     const info = this.layer.querySelector(".info");
-    if (!info) return;
+    if (!info || this.panel.kind === "build") return;
+    if (this.panel.kind === "craft") {
+      info.textContent = craftDetail(this.station, id);
+      return;
+    }
     const stack = this.stackAt(this.refOf(id));
     const item = stack ? getItem(stack.item) : null;
     const held = this.stackAt(this.held);
     const lines = [
       item ? `${item.name}${stack!.count > 1 ? ` ×${stack!.count}` : ""}. ${item.description}` : "",
+      item && reserved(this.station, item.id) > 0
+        ? `${reserved(this.station, item.id)} set aside for waiting jobs.`
+        : "",
       held ? `Holding ${held.count} ${getItem(held.item).name}. Choose where it goes.` : "",
     ].filter(Boolean);
     info.replaceChildren(...lines.map((line) => el("div", "", line)));
@@ -913,6 +1336,7 @@ export class GameUi {
       this.active = this.active.filter((c) => c.until > this.now);
       this.renderCaptions();
     }
+    this.updateStation();
     const source = this.input.source;
     const inventory = this.session.world.inventory;
     const key = [
@@ -921,6 +1345,7 @@ export class GameUi {
       hud.focusId,
       hud.lamp,
       hud.beacon,
+      this.session.world.station.revision,
       source,
       this.selectedQuick,
       this.isOpen,
@@ -940,7 +1365,7 @@ export class GameUi {
     );
 
     const label = (action: Action) => bindingLabel(this.input.bindings, action, source);
-    this.hint.textContent = `${label("inventory")} pack · ${label("lamp")} lamp · ${label("back")} menu`;
+    this.hint.textContent = `${label("inventory")} pack · ${label("inspect")} inspect · ${label("build")} build · ${label("overlay")} overlay · ${label("back")} menu`;
 
     const cells = inventory.quick.map((ref, i) => {
       const cell = el("button", `slot${i === this.selectedQuick ? " selected" : ""}`);
@@ -975,19 +1400,112 @@ export class GameUi {
     }
   }
 
+  /** The room's air, warnings and the job in hand. These change while the figure stands still. */
+  private updateStation(): void {
+    const fault = this.session.fault;
+    this.fault.hidden = !fault;
+    if (fault && !this.fault.textContent) {
+      this.fault.textContent = `The station stopped at tick ${fault.tick}: ${fault.message}. Restart from the menu.`;
+    }
+    const world = this.session.world;
+    const worker = workerOf(world);
+    const room = roomReadout(world.station, worker.x, worker.y);
+    const banks = devicesOf(world.station, "bank");
+    const charge = banks.length
+      ? Math.round(
+          (banks.reduce((sum, b) => sum + b.charge, 0) * 100) / (banks.length * BANK_CAPACITY),
+        )
+      : null;
+    const warnings = alerts(world.station).slice(0, 2);
+    const key = [
+      room?.name,
+      room && (room.oxygen / 10).toFixed(1),
+      room?.poor,
+      charge,
+      this.overlayMode,
+      warnings.map((w) => w.text).join(),
+    ].join("|");
+    if (key !== this.statusKey) {
+      this.statusKey = key;
+      const readout = el("div", "readout");
+      if (room) {
+        readout.append(
+          el("span", "room", room.name),
+          el(
+            "span",
+            room.poor ? "air warn" : "air",
+            `${room.poor ? "▲ " : ""}O₂ ${(room.oxygen / 10).toFixed(1)}%`,
+          ),
+        );
+      }
+      if (charge !== null)
+        readout.append(el("span", charge < 10 ? "power warn" : "power", `⚡ ${charge}%`));
+      if (this.overlayMode !== "off") {
+        readout.append(el("span", "tag", `Overlay: ${OVERLAY_NAMES[this.overlayMode]}`));
+      }
+      this.status.replaceChildren(
+        readout,
+        ...warnings.map((w) =>
+          el("div", `alert ${w.tone}`, `${w.tone === "bad" ? "■" : "▲"} ${w.text}`),
+        ),
+      );
+    }
+
+    const job = this.isOpen ? null : activeWork(world.station, worker);
+    this.working.hidden = !job;
+    // The job in hand takes the prompt's place.
+    this.root.classList.toggle("busy", job !== null);
+    if (!job) return;
+    const percent = job.ratio === null ? "" : ` ${Math.floor(job.ratio * 100)}%`;
+    const text = `${job.label}${percent}`;
+    if (this.working.textContent !== text) {
+      const bar = el("span", "bar");
+      if (job.ratio !== null) bar.style.width = `${Math.floor(job.ratio * 100)}%`;
+      this.working.replaceChildren(el("span", "label", text), bar);
+    }
+  }
+
   private promptVerb(hud: HudState): string | null {
-    const fixture = this.session.world.deck.fixtures.find((f) => f.id === hud.focusId);
+    const world = this.session.world;
+    const fixture = worldTargets(world).find((f) => f.id === hud.focusId);
     if (!fixture) return null;
+    const station = world.station;
     switch (fixture.kind) {
       case "crate":
         return "Open the supply crate";
       case "locker":
         return "Open your locker";
+      case "chest":
+        return fixture.container === "strainer" ? "Check the strainer" : "Open the spares chest";
       case "gate":
         return "Dive gate (locked)";
       case "switch":
         if (fixture.device === "beacon") return hud.beacon ? "Stop the beacon" : "Start the beacon";
         return hud.lamp ? "Switch the lamp off" : "Switch the lamp on";
+      case "press":
+        return "Use the hand press";
+      case "bench":
+        return "Use the workbench";
+      case "door":
+        return station.doors[fixture.id] ? "Let the door close" : "Latch the door open";
+      case "lever": {
+        const vent = station.devices.find((d) => d.id === fixture.device);
+        return vent?.kind === "vent" && vent.open ? "Shut the floor vent" : "Open the floor vent";
+      }
+      case "machine": {
+        const device = station.devices.find((d) => d.id === fixture.id);
+        if (device?.kind === "dynamo")
+          return device.pedalled ? "Stop cranking" : "Crank the dynamo";
+        const report = inspect(station, fixture.id);
+        return report ? `Check the ${report.title.toLowerCase().split(",")[0]}` : null;
+      }
+      case "segment": {
+        const segment = station.segments.find((s) => `segment:${s.id}` === fixture.id);
+        if (!segment) return null;
+        if (segment.state === "broken") return "Mend the break";
+        if (segment.leaking) return "Patch the leak";
+        return segment.state === "closed" ? "Open the cutoff" : "Shut the cutoff";
+      }
     }
   }
 
