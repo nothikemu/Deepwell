@@ -41,6 +41,7 @@ function toolLines(inventory: InventoryState, gear: Gear): [string, string][] {
       gear.lamp ? `${TIER[gear.lamp]}, ${lampReach(gear.lamp, gear.suit)} m` : "suit glow only",
     ],
     ["Drill", owns(gear.drill)],
+    ["Net wand", owns(gear.net)],
     ["Sounding rod", gear.rod ? owns(gear.rod) : "loan (short)"],
   ];
 }

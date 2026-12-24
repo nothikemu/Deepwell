@@ -28,6 +28,8 @@ import { Backdrop } from "./scene/backdrop";
 import { LightRig } from "./scene/lights";
 import { NearCables } from "./scene/cables";
 import type { Mark, Overlay, Trace } from "./marks";
+import type { CrewState } from "../sim/crew/state";
+import { CrewScene } from "./scene/crew";
 import { Machines } from "./scene/machines";
 import { Station } from "./scene/station";
 import { BeaconBeam, LampCone, SeaMist, SunShafts } from "./fx/volumetrics";
@@ -64,6 +66,9 @@ export interface ViewFrame {
   time: number;
   reducedMotion: boolean;
   showGrid: boolean;
+  crew: CrewState;
+  previousCrew: Record<string, { x: number; y: number }> | null;
+  freshNote: boolean;
   /** Set while diving: the sea is drawn instead of the rig. */
   sea: {
     dive: DiveState;
@@ -149,6 +154,7 @@ export class GameView {
   private readonly mist: SeaMist;
   private readonly cables: NearCables;
   private readonly machines: Machines;
+  private readonly crew: CrewScene;
   private targets: readonly FixtureSpec[] = DECK.fixtures;
   private readonly envMap: THREE.Texture;
   private cameraState: CameraState | null = null;
@@ -187,10 +193,12 @@ export class GameView {
     this.mist = new SeaMist(this.mats);
     this.cables = new NearCables(this.mats);
     this.machines = new Machines(this.mats);
+    this.crew = new CrewScene(this.mats);
 
     this.scene.add(
       this.station.root,
       this.machines.root,
+      this.crew.root,
       this.watchkeeper.root,
       this.lights.group,
       this.lampCone.group,
@@ -370,6 +378,16 @@ export class GameView {
       trace: frame.trace,
       dt,
       time,
+      reducedMotion: frame.reducedMotion,
+    });
+    this.crew.update({
+      crew: frame.crew,
+      previous: frame.previousCrew,
+      alpha,
+      station: frame.station,
+      freshNote: frame.freshNote,
+      time,
+      dt,
       reducedMotion: frame.reducedMotion,
     });
     this.station.update({

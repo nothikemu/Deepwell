@@ -23,11 +23,9 @@ import {
   type Segment,
   type StationState,
   type Tank,
-  KILN_DEMAND,
-  PRECISION_DEMAND,
   type Bench,
 } from "./state";
-import { conductorsOf, fanPorts, nodeOf, powerNodes, signalNodes, supplyFor } from "./step";
+import { conductorsOf, fanPorts, nodeOf, powerNodes, signalNodes, supplyFor, DEMAND } from "./step";
 
 export interface Trace {
   segments: number[];
@@ -59,6 +57,9 @@ const DEVICE_TITLES: Record<Device["kind"], string> = {
   kiln: "Glaze kiln",
   precision: "Precision table",
   tide: "Tide wheel",
+  range: "Galley range",
+  aerator: "Brood tank aerator",
+  radio: "Radio shelf",
 };
 
 /** What a machine is called, telling the two kinds of tank apart. */
@@ -236,7 +237,7 @@ function inspectFan(state: StationState, fan: Fan): Inspection {
     });
   }
   const bank = devicesOf(state, "bank").reduce((sum, b) => sum + b.charge, 0);
-  const cranking = devicesOf(state, "dynamo").some((d) => d.pedalled);
+  const cranking = devicesOf(state, "dynamo").some((d) => d.pedalled || d.assisted);
   if (bank < FAN_DEMAND && !cranking) {
     return report({
       ...base,
@@ -448,7 +449,7 @@ function inspectBench(state: StationState, d: Bench): Inspection {
     const { reason, action } = supply;
     return report({ title, status: "No power", tone: "warn", reason, action, trace });
   }
-  const demand = perMinute(d.kind === "kiln" ? KILN_DEMAND : PRECISION_DEMAND);
+  const demand = perMinute(DEMAND[d.kind]);
   const offered = supplyFor(state, d.id);
   if (!d.powered && offered < demand) {
     return report({
@@ -460,11 +461,19 @@ function inspectBench(state: StationState, d: Bench): Inspection {
       trace,
     });
   }
-  const working = state.crafting[d.kind] !== null;
+  const craft = d.kind === "kiln" || d.kind === "precision";
+  const working = craft && state.crafting[d.kind as "kiln" | "precision"] !== null;
+  const use = {
+    kiln: "only while someone works a job at it",
+    precision: "only while someone works a job at it",
+    range: "only while someone cooks",
+    aerator: "ten minutes in every two hours while there is stock",
+    radio: "only while the radio is being worked",
+  }[d.kind];
   return report({
     title,
     status: d.powered ? "Working" : working ? "Waiting for you" : "Ready",
-    reason: `Draws ${demand} units a minute, only while someone works a job at it.`,
+    reason: `Draws ${demand} units a minute, ${use}.`,
     trace,
   });
 }
@@ -492,13 +501,25 @@ export function inspect(state: StationState, target: string): Inspection | null 
         : "The tide is slack. It turns again within ninety minutes.",
     });
   }
-  if (d.kind === "kiln" || d.kind === "precision") return inspectBench(state, d);
+  if (
+    d.kind === "kiln" ||
+    d.kind === "precision" ||
+    d.kind === "range" ||
+    d.kind === "aerator" ||
+    d.kind === "radio"
+  ) {
+    return inspectBench(state, d);
+  }
   if (d.kind === "dynamo") {
     return report({
       title: DEVICE_TITLES.dynamo,
-      status: d.pedalled ? "Cranking" : "Idle",
+      status: d.pedalled || d.assisted ? "Cranking" : "Idle",
       reason: "Five units a minute while someone works it.",
-      action: d.pedalled ? "Walk away to stop." : "Use it to crank.",
+      action: d.pedalled
+        ? "Walk away to stop."
+        : d.assisted
+          ? "Someone else has it."
+          : "Use it to crank.",
     });
   }
   return report({ title: DEVICE_TITLES[d.kind], status: "In place" });

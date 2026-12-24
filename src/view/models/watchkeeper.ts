@@ -21,6 +21,28 @@ export interface Pose {
   handLamp: boolean;
   time: number;
   dt: number;
+  /** What the figure is busy with, for crew poses. */
+  action?:
+    "sit" | "eat" | "sleep" | "work" | "talk" | "quiet" | "cough" | "shield" | "wet" | undefined;
+}
+
+/** A crew member's colours; the watchkeeper keeps the painted yellow oilskin. */
+export interface Look {
+  coat: number;
+  trousers: number;
+  hat: number;
+  band: number;
+  hair: number;
+  skin: number;
+  scarf: number;
+}
+
+export interface FigureOptions {
+  look?: Look;
+  /** Extra pieces fixed to the head or torso. */
+  dress?: (parts: { head: THREE.Group; torso: THREE.Group }) => void;
+  /** Something fiddled with in quiet moments. */
+  prop?: THREE.Object3D;
 }
 
 interface Limb {
@@ -52,15 +74,23 @@ export class Watchkeeper {
   private idleFor = 0;
   private lampArm = 1;
 
-  constructor(mats: Materials) {
+  private readonly lampless: boolean;
+  private readonly prop: THREE.Object3D | null;
+
+  constructor(mats: Materials, options: FigureOptions = {}) {
+    const look = options.look;
+    this.lampless = look !== undefined;
     this.outline = mats.own(new THREE.MeshBasicMaterial({ color: 0x0d1218, side: THREE.BackSide }));
-    const coat = mats.surface("coat", { roughness: 0.62 });
-    const trousers = mats.surface("trousers");
+    const tint = (colour: number) => mats.flat(colour, { roughness: 0.7 });
+    const coat = look ? tint(look.coat) : mats.surface("coat", { roughness: 0.62 });
+    const trousers = look ? tint(look.trousers) : mats.surface("trousers");
     const boots = mats.surface("boot", { roughness: 0.6 });
-    const skin = mats.surface("skin", { roughness: 0.7, emissive: 0x2a140c });
-    const knit = mats.surface("knit");
-    const hair = mats.flat(0x3a241c);
-    const scarf = mats.surface("fabricRed", { emissive: 0x1e0608 });
+    const skin = look
+      ? mats.flat(look.skin, { roughness: 0.7, emissive: 0x140a06 })
+      : mats.surface("skin", { roughness: 0.7, emissive: 0x2a140c });
+    const knit = look ? tint(look.hat) : mats.surface("knit");
+    const hair = mats.flat(look?.hair ?? 0x3a241c);
+    const scarf = look ? tint(look.scarf) : mats.surface("fabricRed", { emissive: 0x1e0608 });
     const leather = mats.flat(0x6e4a32);
 
     this.root.add(this.body);
@@ -69,14 +99,8 @@ export class Watchkeeper {
 
     this.box(this.torso, [0.56, 0.5, 0.4], coat, 0, 0.27, 0);
     this.box(this.torso, [0.62, 0.2, 0.44], coat, 0, 0.04, 0);
-    this.box(
-      this.torso,
-      [0.38, 0.1, 0.34],
-      mats.surface("coat", { colour: 0xd8b070 }),
-      0,
-      0.52,
-      0.01,
-    );
+    const collar = look ? tint(look.band) : mats.surface("coat", { colour: 0xd8b070 });
+    this.box(this.torso, [0.38, 0.1, 0.34], collar, 0, 0.52, 0.01);
     for (const y of [0.14, 0.28, 0.42])
       this.box(this.torso, [0.06, 0.06, 0.03], leather, 0.08, y, 0.21, false);
     this.box(this.torso, [0.08, 0.62, 0.04], leather, -0.02, 0.24, 0.215, false).rotation.z = 0.7;
@@ -99,14 +123,8 @@ export class Watchkeeper {
       this.box(this.head, [0.08, 0.05, 0.02], mats.flat(0xd9806a), x, 0.12, 0.243, false);
     this.box(this.head, [0.07, 0.07, 0.05], skin, 0, 0.16, 0.26, false);
     this.box(this.head, [0.6, 0.2, 0.56], knit, 0, 0.52, -0.01);
-    this.box(
-      this.head,
-      [0.64, 0.09, 0.6],
-      mats.surface("knit", { colour: 0x9fd0c8 }),
-      0,
-      0.44,
-      -0.01,
-    );
+    const brim = look ? tint(look.band) : mats.surface("knit", { colour: 0x9fd0c8 });
+    this.box(this.head, [0.64, 0.09, 0.6], brim, 0, 0.44, -0.01);
     this.box(this.head, [0.17, 0.15, 0.17], scarf, 0, 0.69, -0.04);
 
     const leg = (side: number): Limb => {
@@ -156,9 +174,17 @@ export class Watchkeeper {
     }
     this.lamp.add(this.lampPoint);
     this.arms[0].lower.add(this.lamp);
+    if (options.prop) this.arms[1].lower.add(options.prop);
+
+    options.dress?.({ head: this.head, torso: this.torso });
+    this.prop = options.prop ?? null;
 
     // Weld each rigid part so the figure costs a few draws, not seventy.
     const keep = new Set<THREE.Object3D>(this.eyes);
+    if (this.prop) {
+      this.prop.position.set(-0.06, -0.3, 0.14);
+      this.prop.visible = false;
+    }
     for (const part of [
       this.torso,
       this.head,
@@ -290,6 +316,63 @@ export class Watchkeeper {
       lean = 0.16 * extend;
     }
 
+    let drop = 0;
+    let closed = false;
+    if (mode === "ground" && !moving && pose.action) {
+      const beat = Math.floor(time * 3) % 2;
+      switch (pose.action) {
+        case "sit":
+        case "eat":
+          thigh = [-1.45, -1.45];
+          knee = [1.45, 1.45];
+          drop = 0.18;
+          arm = [-0.55, -0.55];
+          elbow = [-0.9, -0.9];
+          if (pose.action === "eat" && beat === 0) {
+            arm[near] = -1.35;
+            elbow[near] = -1.55;
+          }
+          break;
+        case "work":
+          arm[near] = -1.15 + Math.sin(time * 9) * 0.28;
+          elbow[near] = -0.45;
+          lean = 0.16;
+          break;
+        case "talk":
+          if (beat === 0) {
+            arm[near] = -0.55;
+            elbow[near] = -0.9;
+          }
+          bob += beat * 0.012;
+          break;
+        case "sleep":
+          arm = [0.15, 0.15];
+          closed = true;
+          break;
+        case "quiet":
+          arm = [-0.75, -0.75 + Math.sin(time * 5) * 0.08];
+          elbow = [-1.15, -1.15];
+          spread = -0.05;
+          break;
+        case "cough":
+          arm[near] = -1.9;
+          elbow[near] = -2;
+          lean = 0.2 + Math.sin(time * 16) * 0.06;
+          break;
+        case "shield":
+          arm[near] = -2.3;
+          elbow[near] = -1.5;
+          break;
+        case "wet":
+          thigh = [
+            -0.45 * Math.max(0, Math.sin(time * 4)),
+            -0.45 * Math.max(0, -Math.sin(time * 4)),
+          ];
+          knee = [-thigh[0] * 1.6, -thigh[1] * 1.6];
+          break;
+      }
+    }
+
     for (const [i, leg] of this.legs.entries()) {
       leg.upper.rotation.x = thigh[i as 0 | 1];
       leg.lower.rotation.x = knee[i as 0 | 1];
@@ -299,18 +382,20 @@ export class Watchkeeper {
       limb.lower.rotation.x = elbow[i as 0 | 1];
     }
     this.torso.position.y = 0.6 + bob;
+    this.body.position.y = -drop;
     this.torso.rotation.x = lean;
     this.body.scale.set(2 - squash, squash, 2 - squash);
     this.head.rotation.x = -lean * 0.6;
 
-    const blink = time % 3.7 > 3.58 ? 0.2 : 1;
+    const blink = closed || time % 3.7 > 3.58 ? 0.2 : 1;
     for (const e of this.eyes) e.scale.y = blink;
 
     // The lamp hangs from the hand, upright whatever the arm does.
     this.lamp.position.set(0, -0.42, 0.05);
     this.lamp.rotation.x = -(arm[near] + elbow[near] + lean);
-    this.lamp.visible = mode !== "ladder";
+    this.lamp.visible = mode !== "ladder" && !this.lampless;
+    if (this.prop) this.prop.visible = pose.action === "quiet";
     this.lampGlass.emissiveIntensity = pose.handLamp ? 2.6 : 0.05;
-    this.shadow.visible = mode === "ground";
+    this.shadow.visible = mode === "ground" && pose.action !== "sleep";
   }
 }

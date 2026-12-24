@@ -2,8 +2,9 @@
 
 ## Waiting on the owner
 
-- [ ] Play M1 to M3 on real hardware with a keyboard and a physical controller; note frame rate
-      from the F3 view, whether the sounds play and how diving feels.
+- [ ] Play M1 to M4 on real hardware with a keyboard and a physical controller; note frame rate
+      from the F3 view, whether the sounds play, how diving feels and whether the crew read as
+      people.
 - [ ] Decide whether the full brief belongs in this public repository (as `docs/BRIEF.md`) or
       the repository becomes private.
 - [ ] Check the title before public use ("RigBottom" listing unverified).
@@ -35,12 +36,32 @@
 - Far chunks are dropped and rebuilt on demand; no worker thread, so a very fast descent could
   hitch on a slow machine (not measured on real hardware).
 
+## Known limits (M4)
+
+- About 200 original lines. No multi-turn conversations, friendship scenes or branching (M6).
+- Schedules are fixed; there is no editor or next-day conflict preview.
+- DOREEN has one view of the station, not a sensor coverage map. Bean uses the crew's routes.
+- A resident's waiting reason names the place; it is not a clickable destination.
+- Pantry food never ages; only counter portions spoil. No chilling.
+- Beds have no temperature band; the tank has aeration but no water quality, and fish can't be
+  released where they were caught.
+- Unattended, meals thin out after about nine days. Netting, the tank and planting keep it going.
+- One person pedals for much of most days until the tide wheel turns.
+
 ## Deferred by the brief
 
-- M4: crew, crew work queues, food. M5: hazards, fire, damage. M6: Port Remnant. M7: saves and full
-  settings. M8: polish, packaging.
+- M5: hazards, fire, damage, injury. M6: Port Remnant. M7: saves and full settings. M8: polish,
+  packaging.
 
 ## Verification evidence (2026-12-24, cloud container, Ubuntu 24.04, Chromium, SwiftShader)
+
+M4:
+
+- `npm run check`: typecheck, lint, format, 290 unit and replay tests, production build.
+- `npm run test:browser`: 17 tests, adding the crew board, a direct order, an unaided meal and the
+  grow beds and counter.
+- Two seven day runs under different priorities, checked every half hour for single claims, needs
+  in range and balanced station ledgers; a crew day replayed at two frame rates.
 
 M3:
 

@@ -2,9 +2,9 @@
 
 _A light in the window._ A side-view 2.5D survival settlement game about making an obsolete oil
 platform into a home: fully modeled 3D with pixel-art textures, seen through a fixed orthographic
-camera. **Milestone 3** is playable: mend the aft bay's fan, then go over the side. Ten fields lie under
-the rig, each with its own way of getting you lost. Bring salvage home, fire sea iron in the kiln
-and hang a tide wheel at the landing.
+camera. **Milestone 4** is playable: five people, a cat and the station's own voice live aboard. They
+grow, cook, eat, sleep and tell you why. Go over the side for ten fields of salvage, fire sea iron
+in the kiln and hang a tide wheel at the landing.
 
 "Rig Bottom" is a working title.
 
@@ -36,6 +36,7 @@ Then open the printed address. For a production build: `npm run build` then `npm
 | Build mode       | B            | RS             |
 | Station overlay  | O            | View           |
 | Dive chart       | M            | View, below    |
+| Crew board       | K            |                |
 | Quick slots      | 1–5, Z/C     | LB/RB          |
 | Back, menu       | Esc, P       | B, Menu        |
 | Performance view | F3           |                |
@@ -72,6 +73,16 @@ step while halted on a failed audit.
 4. Mend the fan cable, then build a second storage bank: one bank cannot run the kiln on the
    weather deck.
 
+## Living aboard
+
+- Walk up to anyone and press E to see what they're doing, why, what they passed over, and to give
+  them a direct order or protect their next break. K opens the crew board: priorities and DOREEN's
+  log.
+- The grow beds are on the weather deck, the galley counter and pantry in the habitation, the brood
+  tank in Works. Net fish below to stock it.
+- The kitchen runs without you. Keep seed, water and fish coming or meals thin out after a week or
+  so.
+
 ## Scripts
 
 | Script                              | What it does                                        |
@@ -85,6 +96,7 @@ step while halted on a failed audit.
 
 ## Layout
 
-`src/core`, `src/content`, `src/sim` and `src/app/Session.ts` are the game and know nothing about
+`src/core`, `src/content`, `src/sim` (the crew in `src/sim/crew`, the sea in `src/sim/dive`) and
+`src/app/Session.ts` are the game and know nothing about
 graphics. `src/view` draws it with Three.js, `src/ui` is HTML. Design notes are in
 [DESIGN.md](DESIGN.md), open items in [TODO.md](TODO.md), art in [art/](art/ART_SPEC.md).

@@ -59,7 +59,7 @@ describe("build mode", () => {
     const run = { kind: "place" as const, item: "I405" as const, count: 3 };
     for (const s of state.segments) if (s.state === "broken") s.state = "intact";
     state.segments = state.segments.filter((s) => !(s.medium === "bus" && s.x === 50));
-    expect(predictBuild(state, run, 50, 27, 0)).toBe("Will power: Room fan.");
+    expect(predictBuild(state, run, 50, 27, 0)).toBe("Will power: Room fan, Glaze kiln.");
     expect(predictBuild(state, run, 50, 24, 0)).toBe("Connects nothing yet.");
   });
 

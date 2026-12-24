@@ -233,3 +233,20 @@ describe("caches", () => {
     expect(world.dive.caches).toEqual([]);
   });
 });
+
+describe("the net", () => {
+  it("takes one live fish from a school each dive, and only notes the protected ones", () => {
+    const world = dive();
+    world.inventory = giveItems(world.inventory, "I139", 1, ["pack"])!;
+    const [school] = terrainFor(world.seed).layout.schools.filter((s) => s.item === "I295");
+    teleport(world, school!.x, school!.y);
+    expect(diveFocus(world.dive, world.inventory)?.kind).toBe("net");
+    const events = hold(world, { interact: true }, 1);
+    expect(events).toContainEqual({ type: "fish_netted", item: "I295" });
+    expect(countItem(world.inventory, "I295", "pack")).toBe(1);
+    expect(diveFocus(world.dive, world.inventory)?.kind).not.toBe("net");
+    const [ray] = terrainFor(world.seed).layout.schools.filter((s) => s.item === "I309");
+    teleport(world, ray!.x, ray!.y);
+    expect(diveFocus(world.dive, world.inventory)?.kind).not.toBe("net");
+  });
+});

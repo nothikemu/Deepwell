@@ -4,7 +4,7 @@
  */
 import { getItem, type ItemId } from "../../content/items";
 
-export type ContainerId = "pack" | "locker" | "crate" | "spares" | "strainer";
+export type ContainerId = "pack" | "locker" | "crate" | "spares" | "strainer" | "pantry";
 
 export interface Stack {
   id: number;

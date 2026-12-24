@@ -25,7 +25,11 @@ describe("recipes", () => {
   });
 
   it("need no diving for the station parts of Milestone 2", () => {
-    const early = RECIPES.filter((r) => Number(r.output.slice(1)) >= 405);
+    // Cable, pipe and wire parts and the patches, I405 to I453.
+    const early = RECIPES.filter((r) => {
+      const n = Number(r.output.slice(1));
+      return n >= 405 && n <= 453;
+    });
     expect(unreachableOutputs(RECIPES, BOOTSTRAP_STOCK)).not.toContain("I062");
     expect(
       early.every((r) => !unreachableOutputs(RECIPES, BOOTSTRAP_STOCK).includes(r.output)),

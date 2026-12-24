@@ -3,6 +3,7 @@
  * Everything that happens below the waterline, in fixed ticks and integer subpixels.
  */
 import { lampReach, LOAN_SUIT, REEL, suitHeld, tierHeld, type Suit } from "../../content/gear";
+import { fishSpec } from "../../content/food";
 import { getItem, type ItemId } from "../../content/items";
 import { BAND_DEPTH, regionIndexAt, Rock, ROCKS } from "../../content/sea";
 import { approach, clamp } from "../../core/math";
@@ -77,6 +78,8 @@ export interface Diver {
   rested: string[];
   /** Deposits the sounding rod has marked, until the tick given. */
   sounded: { cells: [number, number][]; until: number };
+  /** Species netted this dive; each school gives once. */
+  netted: ItemId[];
 }
 
 export interface DiveState {
@@ -115,6 +118,7 @@ export type DiveEvent =
   | { type: "cache_recovered"; count: number }
   | { type: "trace_found"; item: ItemId }
   | { type: "fish_seen"; item: ItemId }
+  | { type: "fish_netted"; item: ItemId }
   | { type: "landmark_seen"; name: string }
   | { type: "region_entered"; region: number }
   | { type: "switch_set"; on: boolean }
@@ -176,6 +180,7 @@ export interface Gear {
   rod: number;
   hook: number;
   tongs: number;
+  net: number;
   lamp: number;
   lined: boolean;
 }
@@ -191,6 +196,7 @@ export function gearOf(inventory: InventoryState): Gear {
     rod: tierHeld(held, "rod"),
     hook: tierHeld(held, "hook"),
     tongs: tierHeld(held, "tongs"),
+    net: tierHeld(held, "net"),
     lamp: tierHeld(held, "lamp"),
     lined: held("I088"),
   };
@@ -228,6 +234,7 @@ export function startDive(dive: DiveState, inventory: InventoryState): Diver {
     lowAir: false,
     rested: [],
     sounded: { cells: [], until: 0 },
+    netted: [],
   };
   return dive.diver;
 }
@@ -649,7 +656,8 @@ export type DiveFocus =
   | { kind: "cache"; cache: Cache }
   | { kind: "find"; item: ItemId; x: number; y: number }
   | { kind: "rock"; rock: number; x: number; y: number }
-  | { kind: "fish"; item: ItemId };
+  | { kind: "fish"; item: ItemId }
+  | { kind: "net"; item: ItemId; x: number; y: number };
 
 /** What interacting would do right now, for the prompt and for the press. */
 export function diveFocus(dive: DiveState, inventory: InventoryState): DiveFocus | null {
@@ -683,8 +691,13 @@ export function diveFocus(dive: DiveState, inventory: InventoryState): DiveFocus
   const school = terrain.layout.schools.find(
     (s) => Math.abs(s.x - cx) <= 3 && Math.abs(s.y - cy) <= 3,
   );
-  if (school && !dive.journal.fish.includes(school.item))
-    return { kind: "fish", item: school.item };
+  if (school) {
+    // A net takes one live fish from a school each dive; protected animals are only noted.
+    if (gear.net && fishSpec(school.item)!.space > 0 && !d.netted.includes(school.item)) {
+      return { kind: "net", item: school.item, x: cx, y: cy };
+    }
+    if (!dive.journal.fish.includes(school.item)) return { kind: "fish", item: school.item };
+  }
   return null;
 }
 
@@ -750,6 +763,15 @@ function interact(
       }
       d.mining = { x: focus.x, y: focus.y, progress: 0, total: tool.total, find: null };
       return keep;
+    }
+    case "net": {
+      d.netted = [...d.netted, focus.item];
+      if (!dive.journal.fish.includes(focus.item)) {
+        dive.journal = { ...dive.journal, fish: [...dive.journal.fish, focus.item] };
+      }
+      events.push({ type: "fish_netted", item: focus.item });
+      const at: [number, number] = [focus.x, focus.y];
+      return { inventory: gather(dive, d, inventory, focus.item, at, events), surfaced: false };
     }
     case "fish":
       dive.journal = { ...dive.journal, fish: [...dive.journal.fish, focus.item] };

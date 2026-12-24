@@ -5,6 +5,7 @@
 /** A production ledger key such as "I001". The content check verifies each one exists. */
 export type ItemId = `I${number}`;
 
+import { CROPS } from "./food";
 import { paintIcon, type ShapeName } from "./icons";
 
 export interface ItemDefinition {
@@ -507,6 +508,125 @@ const MACHINES = entries(5, [
   ["I172", "Tide Wheel", "rotor", ["t", "S", "l"], "Turns with the tide at the landing."],
 ]);
 
+/** The thirty crops, seed packet and produce, I235 and I265 upward. */
+export const CROP_NAMES = [
+  "Window Pea",
+  "Bucket Radish",
+  "Fold Lettuce",
+  "Copper Carrot",
+  "Deck Onion",
+  "Tin Tomato",
+  "Cloud Bean",
+  "Pepper Curl",
+  "Rail Squash",
+  "Sea Dill",
+  "Yellow Lantern",
+  "Broad Basil",
+  "Sun Cress",
+  "Sugar Reed",
+  "Rope Melon",
+  "Braid Wheat",
+  "Blue Potato",
+  "Bell Leek",
+  "Sail Cabbage",
+  "Rust Apple",
+  "Salt Beet",
+  "Dock Garlic",
+  "Pearl Rice",
+  "Night Mint",
+  "Frost Berry",
+  "Glass Turnip",
+  "Anchor Root",
+  "Storm Kale",
+  "Quiet Plum",
+  "Dawn Pear",
+] as const;
+const CROP_COLOURS: readonly [string, string, string][] = [
+  ["g", "g", "G"],
+  ["O", "r", "o"],
+  ["G", "g", "w"],
+  ["Y", "b", "y"],
+  ["c", "C", "w"],
+  ["O", "r", "Y"],
+  ["c", "g", "w"],
+  ["o", "O", "y"],
+  ["y", "Y", "w"],
+  ["g", "g", "t"],
+];
+const cropColours = (i: number) => CROP_COLOURS[i % CROP_COLOURS.length]!;
+/** Counter price of each packet, I235 upward. */
+const SEED_PRICES = [
+  6, 6, 9, 12, 9, 12, 9, 15, 17, 8, 14, 8, 8, 17, 20, 14, 16, 13, 16, 22, 16, 13, 19, 10, 21, 15,
+  24, 18, 24, 27,
+];
+
+const SEEDS: ItemDefinition[] = CROP_NAMES.map((name, i): ItemDefinition => ({
+  id: `I${235 + i}`,
+  name: `${name} Seed`,
+  stackLimit: 20,
+  bound: false,
+  value: SEED_PRICES[i]!,
+  description: "A packet for one bed cell.",
+  icon: paintIcon("packet", cropColours(i)),
+}));
+
+const PRODUCE: ItemDefinition[] = CROP_NAMES.map((name, i): ItemDefinition => ({
+  id: `I${265 + i}`,
+  name,
+  stackLimit: 20,
+  bound: false,
+  // Three plus twice the growth days.
+  value: 3 + 2 * CROPS[i]!.days,
+  description: "Grown aboard. Good raw, better cooked.",
+  icon: paintIcon(i % 3 === 0 ? "bead" : i % 3 === 1 ? "lump" : "leaf", cropColours(i)),
+}));
+
+/** The galley book, I335 to I364. */
+export const DISH_NAMES = [
+  "First Watch Cup",
+  "Pink Crunch",
+  "Mess Wrap",
+  "Pan Carrots",
+  "Three Bell Stock",
+  "Red Window Toast",
+  "Cloud Pot",
+  "Green Wake Relish",
+  "Golden Bowl",
+  "Dill Packet",
+  "Lamp Jam",
+  "Basil Fold",
+  "Cress Platter",
+  "Sugar Tiles",
+  "Rope Ice",
+  "Crust End",
+  "Blue Mash",
+  "Leek Steam",
+  "Shore Slaw",
+  "Apple Pocket",
+  "Ruby Roast",
+  "Garlic Crisp",
+  "White Tide Rice",
+  "Night Garden Cup",
+  "Berry Cloud",
+  "Glass Pickles",
+  "Deep Dumplings",
+  "Storm Pot",
+  "Purple Turnover",
+  "First Light Pear",
+] as const;
+const DISH_ITEMS: ItemDefinition[] = DISH_NAMES.map((name, i): ItemDefinition => ({
+  id: `I${335 + i}`,
+  name,
+  stackLimit: 10,
+  bound: false,
+  description: "A portion from the galley.",
+  icon: paintIcon("bowl", cropColours(i + 3)),
+}));
+
+const SUPPLIES = entries(10, [
+  ["I454", "Feed Cake", "brick", ["g", "b", "G"], "Two feedings for a brood tank."],
+]);
+
 export const ITEMS: readonly ItemDefinition[] = [
   ...HAND_MADE,
   ...MATERIALS,
@@ -519,6 +639,10 @@ export const ITEMS: readonly ItemDefinition[] = [
   ...FISH,
   ...TRACES,
   ...MACHINES,
+  ...SEEDS,
+  ...PRODUCE,
+  ...DISH_ITEMS,
+  ...SUPPLIES,
 ];
 
 const BY_ID = new Map(ITEMS.map((item) => [item.id, item]));

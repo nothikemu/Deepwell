@@ -39,7 +39,14 @@ export type FixtureKind =
   | "segment"
   | "kiln"
   | "precision"
-  | "mount";
+  | "mount"
+  | "counter"
+  | "range"
+  | "bed"
+  | "brood"
+  | "radio"
+  | "resident"
+  | "cat";
 
 export interface FixtureSpec {
   id: string;

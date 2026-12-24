@@ -25,6 +25,8 @@ import { alerts, roomReadout } from "../sim/station/inspect";
 import { BANK_CAPACITY, devicesOf } from "../sim/station/state";
 import { activeWork, reserved, type CraftStation } from "../sim/station/work";
 import { DIVE_GATE, ENV_TICKS, IDLE_INPUT, workerOf, worldTargets } from "../sim/world";
+import { subToPx } from "../core/units";
+import { LOGICAL_HEIGHT, LOGICAL_WIDTH } from "../view/viewport";
 import { OVERLAYS, type Mark, type Overlay, type Trace } from "../view/marks";
 import type { Viewport } from "../view/viewport";
 import { el } from "./dom";
@@ -41,6 +43,16 @@ import {
   type Tool,
 } from "./planning";
 import { diveReadout, readout, renderChart, renderPlanner } from "./divePanels";
+import {
+  PRIORITY_NAMES,
+  renderBeds,
+  renderCounter,
+  renderCrew,
+  renderResident,
+  renderTank,
+} from "./crewPanels";
+import { JOBS, residentSpec, type JobKind, type ResidentId } from "../content/residents";
+import type { ItemId as Item } from "../content/items";
 import { diveFocus } from "../sim/dive/dive";
 import {
   craftDetail,
@@ -62,6 +74,11 @@ type Panel =
   | { kind: "build"; x: number; y: number; tool: number; rotation: number }
   | { kind: "planner" }
   | { kind: "chart" }
+  | { kind: "resident"; id: ResidentId }
+  | { kind: "crew" }
+  | { kind: "beds"; bed: number }
+  | { kind: "tank" }
+  | { kind: "counter" }
   | { kind: "pause" }
   | { kind: "settings" }
   | { kind: "controls"; capturing: Action | null };
@@ -93,6 +110,7 @@ const ACTION_NAMES: Record<Action, string> = {
   build: "Build",
   overlay: "Station overlay",
   chart: "Dive chart",
+  crew: "The crew",
   quick1: "Quick slot 1",
   quick2: "Quick slot 2",
   quick3: "Quick slot 3",
@@ -133,6 +151,7 @@ const CONTAINER_NAMES: Record<ContainerId, string> = {
   crate: "Supply crate",
   spares: "Spares chest",
   strainer: "Salvage strainer",
+  pantry: "Galley pantry",
 };
 
 function iconUrl(item: ItemDefinition): string {
@@ -185,16 +204,18 @@ export class GameUi implements PanelKit {
   private readonly status = el("div", "status-line");
   private readonly working = el("div", "working");
   private readonly dive = el("div", "divehud");
+  private readonly bubbles = el("div", "bubbles");
   private readonly fault = el("div", "fault");
   private readonly assets = el("div", "assets");
   private readonly layer = el("div", "panel-layer");
   private readonly icons = new Map<ItemId, string>(ITEMS.map((item) => [item.id, iconUrl(item)]));
-  private active: { text: string; until: number }[] = [];
+  private active: { text: string; until: number; ambient: boolean }[] = [];
   private now = 0;
   private hudKey = "";
   private statusKey = "";
   private diveKey = "";
   private promptKey = "";
+  private bubbleKey = "";
   private readonly unsubscribe: () => void;
 
   constructor(
@@ -216,6 +237,7 @@ export class GameUi implements PanelKit {
     this.fault.setAttribute("role", "alert");
     this.root.append(
       this.fault,
+      this.bubbles,
       this.status,
       this.dive,
       this.working,
@@ -327,13 +349,20 @@ export class GameUi implements PanelKit {
 
   private handleEvents(records: readonly EventRecord[]): void {
     for (const { event } of records) {
-      const flavour = event.type === "device_toggled" || event.type === "phase_changed";
+      const flavour =
+        event.type === "device_toggled" || event.type === "phase_changed" || event.type === "bark";
       const text = captionFor(event);
-      if (text && (this.settings.captions || !flavour)) this.say(text);
+      const ambient = event.type === "bark" || event.type === "cooked";
+      if (text && (this.settings.captions || !flavour)) this.say(text, ambient);
       if (event.type === "container_opened") this.openItems(event.container);
       if (event.type === "station_opened") this.openCraft(event.station);
       if (event.type === "inspect_opened") this.openInspect(event.target);
       if (event.type === "planner_opened") this.openPlanner();
+      if (event.type === "talk_opened") this.openResident(event.who);
+      if (event.type === "bed_opened") this.openView({ kind: "beds", bed: event.bed });
+      if (event.type === "tank_opened") this.openView({ kind: "tank" });
+      if (event.type === "counter_opened") this.openView({ kind: "counter" });
+      if (event.type === "log_opened") this.openCrew();
       // A rescue or a surfacing ends whatever was open below.
       if ((event.type === "rescued" || event.type === "surfaced") && this.isOpen) this.close();
     }
@@ -341,10 +370,14 @@ export class GameUi implements PanelKit {
     this.hudKey = "";
   }
 
-  say(text: string): void {
+  say(text: string, ambient = false): void {
     this.active = this.active.filter((c) => c.text !== text);
-    this.active.push({ text, until: this.now + CAPTION_SECONDS });
-    if (this.active.length > 3) this.active.shift();
+    this.active.push({ text, until: this.now + CAPTION_SECONDS, ambient });
+    // Chatter makes way for anything that matters.
+    while (this.active.length > 3) {
+      const chatter = this.active.findIndex((c) => c.ambient);
+      this.active.splice(Math.max(0, chatter), 1);
+    }
     this.renderCaptions();
   }
 
@@ -505,6 +538,84 @@ export class GameUi implements PanelKit {
     this.enter("panel");
   }
 
+  openResident(id: ResidentId): void {
+    this.focus = `w:assign:${id}:none`;
+    this.openView({ kind: "resident", id });
+  }
+
+  openCrew(): void {
+    this.focus = `w:who:${"mara"}`;
+    this.openView({ kind: "crew" });
+  }
+
+  private openView(
+    panel: Extract<Panel, { kind: "resident" | "crew" | "beds" | "tank" | "counter" }>,
+  ) {
+    this.panel = panel;
+    this.enter("panel");
+  }
+
+  /** Buttons on the crew, bed, tank and counter panels. */
+  private crewAction(action: string): void {
+    const [verb, a, b] = action.split(":");
+    const world = this.session.world;
+    switch (verb) {
+      case "who":
+        return this.openResident(a as ResidentId);
+      case "crew":
+        return this.openCrew();
+      case "priority": {
+        const job = a as JobKind;
+        const level = (world.crew.priorities[job] + 1) % PRIORITY_NAMES.length;
+        if (this.dispatch({ kind: "priority", job, level })) {
+          const label = JOBS.find((j) => j.id === job)!.label;
+          this.say(`${label}: ${PRIORITY_NAMES[level]}.`);
+        }
+        return;
+      }
+      case "assign": {
+        const resident = a as ResidentId;
+        const job = b === "none" ? null : (b as JobKind);
+        if (this.dispatch({ kind: "assign", resident, job })) {
+          const name = residentSpec(resident).name;
+          const refused = world.crew.residents.find((r) => r.id === resident)?.refused;
+          this.say(
+            refused
+              ? `${name} can't yet. ${refused}`
+              : job
+                ? `${name} takes it on.`
+                : `${name} will choose.`,
+          );
+        }
+        return;
+      }
+      case "protect": {
+        const resident = a as ResidentId;
+        if (this.dispatch({ kind: "protect", resident })) {
+          this.say(`${residentSpec(resident).name}'s next break is protected.`);
+        }
+        return;
+      }
+      case "plant":
+        this.dispatch({ kind: "bedPlant", cell: Number(a), seed: b as Item });
+        return;
+      case "water":
+        this.dispatch({ kind: "bedWater", cell: Number(a) });
+        return;
+      case "pick":
+        this.dispatch({ kind: "bedPick", cell: Number(a) });
+        return;
+      case "stock":
+        this.dispatch({ kind: "tankStock", item: a as Item });
+        return;
+      case "take":
+        this.dispatch({ kind: "tankTake", item: a as Item });
+        return;
+      default:
+        return;
+    }
+  }
+
   openChart(): void {
     this.panel = { kind: "chart" };
     this.focus = "b:close";
@@ -563,6 +674,11 @@ export class GameUi implements PanelKit {
       case "build":
       case "planner":
       case "chart":
+      case "resident":
+      case "crew":
+      case "beds":
+      case "tank":
+      case "counter":
         return this.close();
       case "items":
         if (this.split) this.split = null;
@@ -595,6 +711,7 @@ export class GameUi implements PanelKit {
     }
     if (bindings.pause.keys.includes(code) && this.panel.kind === "pause") return this.close();
     if (bindings.inspect.keys.includes(code) && this.panel.kind === "inspect") return this.close();
+    if (this.panel.kind === "crew" && bindings.crew.keys.includes(code)) return this.close();
     if (this.panel.kind === "chart") {
       if (bindings.chart.keys.includes(code)) return this.close();
       const direction = DIRECTIONS[code];
@@ -723,6 +840,7 @@ export class GameUi implements PanelKit {
   private activate(id: string): void {
     const [type, a] = id.split(":");
     if (type === "r") return this.craft(a as ItemId);
+    if (type === "w") return this.crewAction(id.slice(2));
     if (type === "o") return this.openInspect(id.slice(2));
     if (type === "i") return this.inspectAction(a!);
     if (type === "t" && this.panel.kind === "build") {
@@ -1197,6 +1315,21 @@ export class GameUi implements PanelKit {
       case "chart":
         renderChart(this, panel, this.session.world.dive);
         break;
+      case "resident":
+        renderResident(this, panel, this.session.world, this.panel.id);
+        break;
+      case "crew":
+        renderCrew(this, panel, this.session.world);
+        break;
+      case "beds":
+        renderBeds(this, panel, this.session.world, this.panel.bed);
+        break;
+      case "tank":
+        renderTank(this, panel, this.session.world);
+        break;
+      case "counter":
+        renderCounter(this, panel, this.session.world);
+        break;
       case "pause":
         panel.append(
           el("h2", "", "Paused"),
@@ -1441,7 +1574,7 @@ export class GameUi implements PanelKit {
     const label = (action: Action) => bindingLabel(this.input.bindings, action, source);
     this.hint.textContent = this.below
       ? `${label("interact")} act · ${label("build")} anchor · ${label("inspect")} sound · ${label("chart")} chart · ${label("inventory")} pack · ${label("back")} menu`
-      : `${label("inventory")} pack · ${label("inspect")} inspect · ${label("build")} build · ${label("overlay")} overlay · ${label("chart")} chart · ${label("back")} menu`;
+      : `${label("inventory")} pack · ${label("inspect")} inspect · ${label("build")} build · ${label("overlay")} overlay · ${label("chart")} chart · ${label("crew")} crew · ${label("back")} menu`;
     this.quick.hidden = this.below;
 
     const cells = inventory.quick.map((ref, i) => {
@@ -1504,6 +1637,8 @@ export class GameUi implements PanelKit {
         return "Break the rock";
       case "fish":
         return `Note the ${getItem(focus.item).name}`;
+      case "net":
+        return `Net a ${getItem(focus.item).name}`;
     }
   }
 
@@ -1624,6 +1759,22 @@ export class GameUi implements PanelKit {
         return "Use the glaze kiln";
       case "precision":
         return "Use the precision table";
+      case "counter":
+        return "Look over the mess counter";
+      case "range":
+        return "Check the galley range";
+      case "bed":
+        return "Tend the grow beds";
+      case "brood":
+        return "Look in the brood tank";
+      case "radio":
+        return "Read the station log";
+      case "resident": {
+        const who = fixture.id.slice("resident.".length) as ResidentId;
+        return `Talk with ${residentSpec(who).name}`;
+      }
+      case "cat":
+        return "Stroke Bean";
       case "mount":
         return station.devices.some((d) => d.kind === "tide")
           ? "Check the tide wheel"
@@ -1656,6 +1807,26 @@ export class GameUi implements PanelKit {
         return segment.state === "closed" ? "Open the cutoff" : "Shut the cutoff";
       }
     }
+  }
+
+  /** Speech over heads, placed from the camera in logical picture pixels. */
+  showSpeech(camera: { x: number; y: number }): void {
+    const world = this.session.world;
+    const speaking =
+      world.place === "rig" && !this.isOpen ? world.crew.residents.filter((r) => r.speech) : [];
+    const nodes = speaking.map((r) => {
+      const x = subToPx(r.x) - camera.x + LOGICAL_WIDTH / 2;
+      const y = subToPx(r.y) - 40 - camera.y + LOGICAL_HEIGHT / 2;
+      const node = el("div", "bubble", r.speech!.text);
+      node.style.left = `calc(var(--u) * ${Math.max(40, Math.min(LOGICAL_WIDTH - 40, x))})`;
+      node.style.top = `calc(var(--u) * ${Math.max(24, y)})`;
+      node.hidden = x < 0 || x > LOGICAL_WIDTH || y < 0 || y > LOGICAL_HEIGHT;
+      return node;
+    });
+    const key = nodes.map((n) => `${n.textContent}${n.style.left}${n.style.top}`).join("|");
+    if (key === this.bubbleKey) return;
+    this.bubbleKey = key;
+    this.bubbles.replaceChildren(...nodes);
   }
 
   setPerf(lines: string[]): void {

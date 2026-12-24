@@ -59,11 +59,22 @@ import {
   TIDE_OUTPUT,
   type Bench,
   PARTS_PER_UNIT,
+  AERATOR_DEMAND,
+  RADIO_DEMAND,
+  RANGE_DEMAND,
 } from "./state";
 
+/** Feet position in cells. */
+export interface Actor {
+  x: number;
+  y: number;
+  mode: "ground" | "air" | "ladder";
+}
+
 export interface StepContext {
-  /** Feet position in cells. */
-  player: { x: number; y: number; mode: "ground" | "air" | "ladder" };
+  player: Actor;
+  /** Everyone else aboard: they open doors and breathe too. */
+  others?: readonly Actor[];
   lampSwitch: boolean;
 }
 
@@ -73,6 +84,16 @@ export type StationEvent = { type: "power_changed"; device: string; on: boolean 
 const MIN_OFF = 5;
 /** Equal priority loads take turns every few calendar minutes. */
 const ROTATION = 25;
+/** One entry per window: five along Habitation, two on the Works wall. */
+const WINDOWS = [
+  "habitation",
+  "habitation",
+  "habitation",
+  "habitation",
+  "habitation",
+  "works",
+  "works",
+] as const;
 const DOOR = { bulkCap: 4000, swapCap: 600 };
 const HATCH = { bulkCap: 2000, swapCap: 300 };
 const CONDUCTANCE = { bulkhead: 256, floor: 384, wall: 1024 };
@@ -103,6 +124,9 @@ const POWERED = new Set<Device["kind"]>([
   "lamp",
   "kiln",
   "precision",
+  "range",
+  "aerator",
+  "radio",
 ]);
 
 export const powerNodes = (state: StationState) =>
@@ -118,7 +142,7 @@ export function supplyFor(state: StationState, id: string): number {
   for (const d of state.devices) {
     if (!network.nodes.includes(d.id)) continue;
     if (d.kind === "bank") parts += Math.min(BANK_TRANSFER, d.charge);
-    if (d.kind === "dynamo" && d.pedalled) parts += DYNAMO_OUTPUT;
+    if (d.kind === "dynamo" && (d.pedalled || d.assisted)) parts += DYNAMO_OUTPUT;
     if (d.kind === "tide" && d.turning) parts += TIDE_OUTPUT;
   }
   return (parts * STEPS_PER_MINUTE) / PARTS_PER_UNIT;
@@ -132,15 +156,23 @@ export const signalNodes = (state: StationState) =>
   state.devices.filter((d) => d.kind === "gauge" || d.kind === "fan").map(nodeOf);
 
 export function openings(state: StationState, ctx: StepContext) {
-  const { x, y, mode } = ctx.player;
+  const actors = [ctx.player, ...(ctx.others ?? [])];
   const doors = DOORS.filter(
     (d) =>
-      state.doors[d.id] || (mode !== "ladder" && y === d.floorRow && Math.abs(x - d.column) < 1.25),
+      state.doors[d.id] ||
+      actors.some(
+        (a) => a.mode !== "ladder" && a.y === d.floorRow && Math.abs(a.x - d.column) < 1.25,
+      ),
   ).map((d) => d.id);
   const open = hatches()
-    .filter(
-      (h) =>
-        mode === "ladder" && Math.abs(x - (h.column + 0.5)) < 0.75 && y > h.row && y < h.row + 2.5,
+    .filter((h) =>
+      actors.some(
+        (a) =>
+          a.mode === "ladder" &&
+          Math.abs(a.x - (h.column + 0.5)) < 0.75 &&
+          a.y > h.row &&
+          a.y < h.row + 2.5,
+      ),
     )
     .map((h) => `${h.column},${h.row}`);
   return { doors, hatches: open };
@@ -185,12 +217,16 @@ function isBlocked(state: StationState, fan: Fan): boolean {
 
 type Consumer = Fan | Lamp | Bench;
 
-const DEMAND: Record<Consumer["kind"], number> = {
+export const DEMAND: Record<Consumer["kind"], number> = {
   fan: FAN_DEMAND,
   lamp: LAMP_DEMAND,
   kiln: KILN_DEMAND,
   precision: PRECISION_DEMAND,
+  range: RANGE_DEMAND,
+  aerator: AERATOR_DEMAND,
+  radio: RADIO_DEMAND,
 };
+const BENCHES = new Set<Device["kind"]>(["kiln", "precision", "range", "aerator", "radio"]);
 
 function power(state: StationState, ctx: StepContext, events: StationEvent[]): void {
   const fans = devicesOf(state, "fan");
@@ -199,13 +235,14 @@ function power(state: StationState, ctx: StepContext, events: StationEvent[]): v
   const lamps = devicesOf(state, "lamp");
   for (const lamp of lamps) lamp.wanted = ctx.lampSwitch;
   for (const tide of devicesOf(state, "tide")) tide.turning = tideRunning(state.step);
-  const benches = state.devices.filter(
-    (d): d is Bench => d.kind === "kiln" || d.kind === "precision",
-  );
+  const benches = state.devices.filter((d): d is Bench => BENCHES.has(d.kind));
   const consumers: Consumer[] = [...fans, ...lamps, ...benches];
   const asking = (d: Consumer) => {
     if (d.kind === "fan") return d.controller.output && !d.blocked;
     if (d.kind === "lamp") return d.wanted;
+    if (d.kind === "range" || d.kind === "aerator" || d.kind === "radio") {
+      return state.running[d.kind];
+    }
     const job = state.crafting[d.kind];
     return state.attending === d.kind && job !== null && job.progress < job.total;
   };
@@ -230,7 +267,7 @@ function power(state: StationState, ctx: StepContext, events: StationEvent[]): v
         transfer: BANK_TRANSFER,
       }));
     const cranked = devicesOf(state, "dynamo").filter(
-      (d) => d.pedalled && network.nodes.includes(d.id),
+      (d) => (d.pedalled || d.assisted) && network.nodes.includes(d.id),
     );
     const turning = devicesOf(state, "tide").filter(
       (d) => d.turning && network.nodes.includes(d.id),
@@ -480,12 +517,21 @@ function temperatures(state: StationState): Int32Array {
 
 const sumRooms = (energy: Int32Array) => ROOMS.reduce((sum, _, i) => sum + energy[i]!, 0);
 
-function gas(state: StationState): void {
-  const ports: Port[] = devicesOf(state, "vent").map((v) => ({
+function gas(state: StationState, ctx: StepContext): void {
+  const flaps: Port[] = devicesOf(state, "vent").map((v) => ({
     cell: roomAt(v.x, v.y),
     open: v.open,
     kind: "flap",
   }));
+  // Whoever is in Habitation or Works keeps a window cracked.
+  const occupied = new Set(
+    (ctx.others ?? []).map((a) => roomAt(Math.floor(a.x), Math.floor(a.y - 1))),
+  );
+  const windows: Port[] = WINDOWS.map((id) => {
+    const room = roomIndex(id);
+    return { cell: room, open: occupied.has(room), kind: "vent" };
+  });
+  const ports: Port[] = [...flaps, ...windows];
   const fans = devicesOf(state, "fan")
     .filter((f) => f.powered)
     .flatMap((f) => fanPorts(f) ?? []);
@@ -511,8 +557,9 @@ function gas(state: StationState): void {
 
 /** Breathing and the bilge: explicit conversions and sources. */
 function reactions(state: StationState, ctx: StepContext): void {
-  const room = roomAt(Math.floor(ctx.player.x), Math.floor(ctx.player.y - 1));
-  if (room >= 0 && state.air.gas[room * SPECIES + GAS.oxygen]! > 0) {
+  for (const actor of [ctx.player, ...(ctx.others ?? [])]) {
+    const room = roomAt(Math.floor(actor.x), Math.floor(actor.y - 1));
+    if (room < 0 || state.air.gas[room * SPECIES + GAS.oxygen]! <= 0) continue;
     state.air.gas[room * SPECIES + GAS.oxygen]! -= 1;
     state.air.gas[room * SPECIES + GAS.carrier]! += 1;
     state.ledger.breathed += 1;
@@ -552,7 +599,7 @@ function heat(state: StationState): void {
   for (const d of state.devices) {
     if (d.kind === "fan" && d.powered) add(d.x, d.y, MACHINE_HEAT.fan);
     if (d.kind === "lamp" && d.powered) add(d.x, d.y, MACHINE_HEAT.lamp);
-    if (d.kind === "dynamo" && d.pedalled) add(d.x, d.y, MACHINE_HEAT.dynamo);
+    if (d.kind === "dynamo" && (d.pedalled || d.assisted)) add(d.x, d.y, MACHINE_HEAT.dynamo);
   }
   const outdoors = OUTDOOR_CAPACITY * OUTDOOR_TEMPERATURE;
   conduct(energy, capacity, heatFaces(), state.debt.heat);
@@ -590,7 +637,7 @@ export function environmentStep(
   automate(state);
   power(state, ctx, events);
   water(state, width);
-  gas(state);
+  gas(state, ctx);
   reactions(state, ctx);
   heat(state);
   sense(state);

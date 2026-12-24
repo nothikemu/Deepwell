@@ -75,6 +75,21 @@ commit and push after each; report what each leaves out instead of calling its c
 | Socket key, net wand and signal paddle have items but no recipes yet                        | No recipe ships without a working tool                                | Craftable placeholders           | They return with wear (M5), brood tanks (M4) and the town skiff (M6)                    |
 | Under water the build, inspect and overlay keys mean anchor, sounding and chart             | No new keys to learn beyond M                                         | Separate dive bindings           | The hint line changes below the surface                                                 |
 
+### 2026-12-24: Milestone 4 choices
+
+| Choice                                                                                                            | Why                                                                                         | Alternative rejected       | Consequence                                             |
+| ----------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- | -------------------------- | ------------------------------------------------------- |
+| Five residents, Bean and DOREEN are aboard from the first morning                                                 | §05 asks for them and there is no town to recruit from yet                                  | Arrivals over days         | The rig is lived in at once                             |
+| All dialogue is new writing, about 200 short lines                                                                | The repository is public                                                                    | The brief's banks          | Far fewer lines than §15 plans                          |
+| Jobs are offers scored from need, skill, deadline, travel and priority; the choice and what it beat are stored    | §08 asks for a visible reason                                                               | Fixed routines             | Every panel can say why                                 |
+| Beds, seats, the range, bed cells, the tank, the dynamo and work orders are leased; leases expire after two hours | §08                                                                                         | Unclaimed targets          | A stranded or interrupted resident frees what they held |
+| One climbing direction per ladder at a time, longest waiter first                                                 | §08                                                                                         | Passing through each other | Occasional waits                                        |
+| Residents finish only work orders you queued, with parts from your pack, and only while you are aboard            | Parts should not leave your pack behind your back                                           | Auto repair                | Repairs still start with you                            |
+| Grow beds sit on the weather deck under daylight, watered from the rain barrel                                    | The drinking cask drains through the pinhole leak, which would starve the beds by day three | Watering from the cask     | The leak matters for the basin, not for food            |
+| A meal is wanted below 70 food, about two a day                                                                   | Three a day needs more than eight cells grow                                                | Fixed three meals          | Unattended food thins out after about nine days         |
+| The brood tank stands in Works; its aerator is a one-cell pump                                                    | A large powered footprint would bridge gaps in the cable behind it                          | A 4 x 3 powered tank       | The tank is scenery around a small load                 |
+| Habitation and Works windows open while someone is in the room                                                    | Six people breathing fell to 16% oxygen in two days                                         | Always open windows        | A sealed, empty station stays sealed for M2's tests     |
+
 ### 2026-12-24: title
 
 Rig Bottom is retained until the owner picks another. Alternatives: **Window on the Shelf**
@@ -183,6 +198,21 @@ floor (band 3); each grade is built from stock the grade below can reach.
 Simulation: `src/sim/dive/layout.ts` (authored shape for a seed), `terrain.ts` (generation and
 edits) and `dive.ts` (the diver). The rig keeps simulating while the diver is away.
 
+## The crew (authored in `src/content/residents.ts`)
+
+| Resident               | Shift | Sleeps      | Lunch | Own time           | Quiet habit       |
+| ---------------------- | ----- | ----------- | ----- | ------------------ | ----------------- |
+| Mara, maintenance      | 06-14 | 21:30-05:30 | 12:00 | 16:00 drawing      | sharpens a pencil |
+| Ivo, salvage diver     | 07-15 | 22:00-06:00 | 12:00 | 17:00 rope work    | knots a cord      |
+| Kit, cook and grower   | 05-13 | 20:30-04:30 | 12:30 | 15:00 tasting tray | peels a jar label |
+| Sal, medic and watches | 11-19 | 23:00-07:00 | 12:00 | 09:00 buttons      | folds the rota    |
+| Noor, radio            | 14-22 | 23:30-07:30 | 12:30 | 12:00 letters      | taps a rhythm     |
+
+Supper is 18:00 to 19:30 for everyone. Needs (food, rest, company, comfort) run 0 to 100; mood is
+their average plus what is on someone's mind. Bad air, standing water and a dark room draw a
+remark, a reaction and a memory. Simulation: `src/sim/crew` (planner, step, kitchen, garden, tank,
+routes); it touches the station only through work orders, device use and power draw.
+
 ## Movement and input rules
 
 Walk 92, climb 64, ground accel 780, braking 950, gravity 680, terminal 230, hop 140 px/s. Hitbox
@@ -204,6 +234,7 @@ clear a cell or pass a hatch.
 | Inspection, station overview   | Paused; "Run a minute" advances it                     |
 | Build mode                     | Paused for planning                                    |
 | Dive planner, chart            | Paused                                                 |
+| Crew, resident, beds, tank     | Paused                                                 |
 | Pause menu, settings, controls | Paused; warnings stay readable                         |
 | Window blurred or tab hidden   | Paused; held input cleared; pending transfer cancelled |
 
@@ -258,6 +289,20 @@ clear a cell or pass a hatch.
 | Return to a changed cave, recover a marked bundle, surface with something that changes a rig decision           | Tests: bundle recovery; sea iron fired in the kiln; tide wheel        |
 | Pressure warning readable without sound                                                                         | Text and caption                                                      |
 | No hostile pursuit or bosses                                                                                    | None                                                                  |
+
+## Milestone 4 gate
+
+| Requirement (§05)                                                                              | State                                 |
+| ---------------------------------------------------------------------------------------------- | ------------------------------------- |
+| Five residents, Bean, DOREEN                                                                   | Done                                  |
+| Schedules, needs, job offers, reservations, pathfinding, rest, bounded memory, routines        | Done                                  |
+| Hydroponic beds, galley, brood tank, meal service                                              | Done (one public tank)                |
+| Content banks                                                                                  | Original lines only, far short of §15 |
+| A quiet action and a visible reaction to bad rooms for each                                    | Done                                  |
+| Replay a week with different priorities                                                        | Tests                                 |
+| Block the primary ladder, reassign a cook mid preparation, dry bed, full tank, protected break | Tests                                 |
+| Stranded leases released, one bed each, chat never starves a critical job                      | Tests                                 |
+| A meal with no player intervention; reasons in an inspector                                    | Tests and browser test                |
 
 ## Baseline and verification
 

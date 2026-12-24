@@ -3,11 +3,18 @@
  */
 import { DECK, type DeckPlan, type FixtureSpec } from "../content/deck";
 import type { ItemId } from "../content/items";
-import { SPARES, STRAINER_BUNDLE, STRAINER_CYCLE, TIDE_MOUNT } from "../content/station";
+import {
+  PANTRY_STOCK,
+  SPARES,
+  STRAINER_BUNDLE,
+  STRAINER_CYCLE,
+  TIDE_MOUNT,
+} from "../content/station";
+import type { ResidentId } from "../content/residents";
 import { REPAIR_PARTS } from "../content/utilities";
 import { clamp } from "../core/math";
 import { asTick, TILE_SUB, type Tick } from "../core/units";
-import { CalendarClock, DUSK_MINUTE, type CalendarEvent } from "./calendar";
+import { CalendarClock, DUSK_MINUTE, TICKS_PER_MINUTE, type CalendarEvent } from "./calendar";
 import {
   abandon,
   createDiveState,
@@ -16,6 +23,17 @@ import {
   type DiveEvent,
   type DiveState,
 } from "./dive/dive";
+import {
+  applyCrew,
+  CREW_KINDS,
+  crewTargets,
+  petCat,
+  talkTo,
+  type CrewCommand,
+} from "./crew/commands";
+import { createCrew, type CrewState } from "./crew/state";
+import { crewDawn, crewMinute, crewMove, type CrewEvent } from "./crew/step";
+import { shine } from "./crew/garden";
 import { buildDeckGrid } from "./grid/buildGrid";
 import type { Grid } from "./grid/Grid";
 import { focusTarget, reachable } from "./interaction/interaction";
@@ -38,7 +56,7 @@ import {
   type MoveIntent,
 } from "./motion/motion";
 import { createStation, type StationState } from "./station/state";
-import { environmentStep, type StationEvent, type StepContext } from "./station/step";
+import { environmentStep, type Actor, type StationEvent, type StepContext } from "./station/step";
 import {
   advanceWork,
   cancelOrder,
@@ -118,7 +136,13 @@ export type WorldEvent =
   | { type: "craft_started"; output: ItemId }
   | { type: "salvage_caught"; item: ItemId }
   | DiveEvent
+  | CrewEvent
   | { type: "planner_opened" }
+  | { type: "talk_opened"; who: ResidentId }
+  | { type: "bed_opened"; bed: number }
+  | { type: "tank_opened" }
+  | { type: "counter_opened" }
+  | { type: "log_opened" }
   | { type: "rejected"; reason: RejectKey; target?: string; part?: ItemId }
   | { type: "transfer"; receipt: Receipt; command: InventoryCommand };
 
@@ -137,6 +161,7 @@ export interface World {
   inventory: InventoryState;
   devices: Record<DeviceId, boolean>;
   station: StationState;
+  crew: CrewState;
   focusId: string | null;
 }
 
@@ -148,9 +173,15 @@ export function createWorld(deck: DeckPlan = DECK, seed = 6): World {
       { id: "crate", size: 6 },
       { id: "spares", size: 24 },
       { id: "strainer", size: 6 },
+      { id: "pantry", size: 24 },
     ],
     quickSlots: 5,
-    contents: { pack: [{ item: "I121", count: 1 }], crate: deck.crate, spares: SPARES },
+    contents: {
+      pack: [{ item: "I121", count: 1 }],
+      crate: deck.crate,
+      spares: SPARES,
+      pantry: [...PANTRY_STOCK],
+    },
   });
   const lamp = transact(inventory, { kind: "assignQuick", quick: 0, slot: 0 });
   if (lamp.ok) inventory = lamp.next;
@@ -167,13 +198,14 @@ export function createWorld(deck: DeckPlan = DECK, seed = 6): World {
     inventory,
     devices: { lamp: false, beacon: true, handLamp: false },
     station: createStation(deck.width * deck.height),
+    crew: createCrew(),
     focusId: null,
   };
 }
 
 /** Everything that can be walked up to, fixed or built. */
 export function worldTargets(world: World): FixtureSpec[] {
-  return [...world.deck.fixtures, ...stationTargets(world.station)];
+  return [...world.deck.fixtures, ...stationTargets(world.station), ...crewTargets(world)];
 }
 
 export function workerOf(world: World): Worker {
@@ -227,11 +259,20 @@ function operate(world: World, target: FixtureSpec): WorldEvent {
   return { type: "rejected", reason: "nothing_here" };
 }
 
-function interact(world: World, target: FixtureSpec | undefined): WorldEvent {
-  if (!target) return { type: "rejected", reason: "nothing_here" };
+function interact(world: World, target: FixtureSpec | undefined): WorldEvent[] {
+  if (!target) return [{ type: "rejected", reason: "nothing_here" }];
   if (!reachable(target, world.grid, world.motion)) {
-    return { type: "rejected", reason: "too_far", target: target.id };
+    return [{ type: "rejected", reason: "too_far", target: target.id }];
   }
+  if (target.kind === "resident") {
+    const who = target.id.slice("resident.".length) as ResidentId;
+    return [...talkTo(world, who), { type: "talk_opened", who }];
+  }
+  if (target.kind === "cat") return petCat(world);
+  return [use(world, target)];
+}
+
+function use(world: World, target: FixtureSpec): WorldEvent {
   switch (target.kind) {
     case "switch":
       return toggle(world, target.device === "beacon" ? "beacon" : "lamp");
@@ -263,10 +304,22 @@ function interact(world: World, target: FixtureSpec | undefined): WorldEvent {
       );
       return planned(plan, target.id, "I172");
     }
+    case "counter":
+      return { type: "counter_opened" };
+    case "range":
+      return { type: "inspect_opened", target: "range.hab" };
+    case "bed":
+      return { type: "bed_opened", bed: target.id === "bed.a" ? 0 : 1 };
+    case "brood":
+      return { type: "tank_opened" };
+    case "radio":
+      return { type: "log_opened" };
     case "door":
     case "lever":
     case "machine":
     case "segment":
+    case "resident":
+    case "cat":
       return operate(world, target);
   }
 }
@@ -286,13 +339,25 @@ function dawn(world: World): WorldEvent[] {
     cask.amount += rain;
     world.station.ledger.waterRain += rain;
   }
+  events.push(...crewDawn(world));
   return events;
 }
 
+/** Where the crew stand, for doors, hatches and breathing. */
+function crewActors(world: World): Actor[] {
+  return world.crew.residents.map((r) => ({
+    x: r.x / TILE_SUB,
+    y: r.y / TILE_SUB,
+    mode: r.route[0]?.kind === "climb" && r.y % TILE_SUB !== 0 ? "ladder" : "ground",
+  }));
+}
+
 export function stepContext(world: World): StepContext {
-  if (world.place !== "rig") return { player: AWAY, lampSwitch: world.devices.lamp };
+  const others = crewActors(world);
+  const lampSwitch = world.devices.lamp;
+  if (world.place !== "rig") return { player: AWAY, others, lampSwitch };
   const { x, y, mode } = workerOf(world);
-  return { player: { x, y, mode }, lampSwitch: world.devices.lamp };
+  return { player: { x, y, mode }, others, lampSwitch };
 }
 
 /** Loose water at the figure's feet, about a third of a cell, slows walking. */
@@ -313,17 +378,20 @@ function surface(world: World): void {
 /** Time passes while the figure is away: the station keeps running and the days turn. */
 export function advanceOffscreen(world: World, minutes: number): WorldEvent[] {
   const events: WorldEvent[] = [];
-  const context: StepContext = { player: AWAY, lampSwitch: world.devices.lamp };
   for (let i = 0; i < minutes; i += 1) {
-    for (let step = 0; step < 5; step += 1) {
-      events.push(...environmentStep(world.station, context, world.deck.width));
+    for (let tick = 0; tick < TICKS_PER_MINUTE; tick += 1) {
+      events.push(...crewMove(world));
+      if (tick % ENV_TICKS === 0) events.push(...environment(world));
     }
     const calendar = world.calendar.advanceMinute();
     events.push(...calendar);
+    events.push(...crewMinute(world));
     if (calendar.some((e) => e.type === "phase_changed" && e.phase === "dawn"))
       events.push(...dawn(world));
   }
-  return events;
+  // Nothing said during the lost time is heard afterwards.
+  for (const r of world.crew.residents) r.speech = null;
+  return events.filter((e) => e.type !== "bark");
 }
 
 /** A rescue keeps tools and records; this dive's salvage waits where the diver was. */
@@ -350,6 +418,12 @@ function stepSea(world: World, input: TickInput): WorldEvent[] {
   return events;
 }
 
+/** One environment step, with daylight falling on the beds. */
+function environment(world: World): StationEvent[] {
+  shine(world.crew, world.calendar.snapshot().minute);
+  return environmentStep(world.station, stepContext(world), world.deck.width);
+}
+
 /** One 60 Hz motion tick. */
 export function stepWorld(world: World, input: TickInput): WorldEvent[] {
   world.tick = asTick(world.tick + 1);
@@ -359,12 +433,12 @@ export function stepWorld(world: World, input: TickInput): WorldEvent[] {
     events.push(...stepSea(world, input));
   } else events.push(...stepRig(world, input));
 
-  if (world.tick % ENV_TICKS === 0) {
-    events.push(...environmentStep(world.station, stepContext(world), world.deck.width));
-  }
+  events.push(...crewMove(world));
+  if (world.tick % ENV_TICKS === 0) events.push(...environment(world));
 
   const calendar = world.calendar.onTick(world.tick);
   events.push(...calendar);
+  if (world.tick % TICKS_PER_MINUTE === 0) events.push(...crewMinute(world));
   if (calendar.some((e) => e.type === "phase_changed" && e.phase === "dawn"))
     events.push(...dawn(world));
   return events;
@@ -394,7 +468,7 @@ function stepRig(world: World, input: TickInput): WorldEvent[] {
     const target = input.interactTarget
       ? targets.find((f) => f.id === input.interactTarget)
       : (focus ?? undefined);
-    events.push(interact(world, target));
+    events.push(...interact(world, target));
   }
 
   const work = advanceWork(world.station, world.inventory, workerOf(world));
@@ -425,6 +499,7 @@ export type WorldCommand =
   | InventoryCommand
   | StationCommand
   | DiveCommand
+  | CrewCommand
   | { kind: "devAdvanceToDusk" }
   | { kind: "devReset" };
 
@@ -446,6 +521,8 @@ const packOnly = (command: InventoryCommand): boolean => {
       return false;
   }
 };
+
+const isCrew = (command: WorldCommand): command is CrewCommand => CREW_KINDS.includes(command.kind);
 
 const isInventory = (command: WorldCommand): command is InventoryCommand =>
   (INVENTORY_KINDS as readonly string[]).includes(command.kind);
@@ -582,6 +659,10 @@ export function applyCommand(world: World, command: WorldCommand): ApplyResult {
   }
   if (world.place !== "rig" && !(isInventory(command) && packOnly(command)))
     return refuse("too_far");
+  if (isCrew(command)) {
+    const result = applyCrew(world, command, (id) => inReach(world, id));
+    return result.ok ? accept() : refuse(result.reason);
+  }
   if (!isInventory(command)) return applyStation(world, command);
 
   const targets = worldTargets(world);

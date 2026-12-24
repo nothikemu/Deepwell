@@ -258,16 +258,6 @@ function deckFittings(kit: Kit): void {
   });
   kit.cylinder(0.55, 0.55, 1.3, kit.paint(0x2f6f6a), { x: 29.6, y: floor + 0.65, z: -2.2 }, 14);
   kit.cylinder(0.58, 0.58, 0.08, kit.steel(0x394a55), { x: 29.6, y: floor + 1.3, z: -2.2 }, 14);
-  // A planter of salt greens.
-  kit.tile([2.2, 0.5, 0.7], "wood", { x: 25.4, y: floor + 0.25, z: -2.35 });
-  const greens = [kit.paint(0x4f8360), kit.paint(0xa6c680), kit.paint(0x3d6b4e)];
-  for (let i = 0; i < 14; i += 1) {
-    kit.batch.add(new THREE.IcosahedronGeometry(0.17 + (i % 3) * 0.05, 0), greens[i % 3]!, {
-      x: 24.5 + i * 0.14,
-      y: floor + 0.6 + (i % 2) * 0.1,
-      z: -2.35 + ((i * 7) % 5) * 0.08 - 0.16,
-    });
-  }
   // Scattered salvage, so the deck looks used.
   kit.tile([0.9, 0.75, 0.7], "crate", { x: 76.4, y: floor + 0.37, z: -2 });
   kit.box([1.1, 0.12, 0.5], kit.steel(0x73808a), { x: 77.6, y: floor + 0.06, z: -1.7, ry: 0.3 });

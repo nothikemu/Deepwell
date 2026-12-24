@@ -75,11 +75,17 @@ function cueFor(event: WorldEvent): CueId | null {
       return "transfer";
     case "work_blocked":
       return "deny";
+    case "talk_opened":
+    case "bed_opened":
+    case "tank_opened":
+    case "counter_opened":
+    case "log_opened":
     case "station_opened":
     case "inspect_opened":
     case "planner_opened":
     case "cache_recovered":
     case "trace_found":
+    case "fish_netted":
     case "sounded":
       return "crate";
     case "dived":
@@ -102,6 +108,13 @@ function cueFor(event: WorldEvent): CueId | null {
       return null;
   }
 }
+
+/** A station note from the last ten game minutes lights DOREEN's lamps. */
+const freshNote = (world: World) => {
+  const note = world.crew.notes.at(-1);
+  const { day, minute } = world.calendar.snapshot();
+  return !!note && (day - 1) * 1440 + minute - note.minute < 10;
+};
 
 const lampLit = (world: World) =>
   world.devices.lamp && world.station.devices.some((d) => d.kind === "lamp" && d.powered);
@@ -300,6 +313,7 @@ export async function createGame(root: HTMLElement, restart: () => void): Promis
       if (input.takePressed("inventory")) ui.openItems(null);
       else if (input.takePressed("back") || input.takePressed("pause")) ui.openPause();
       else if (input.takePressed("chart")) ui.openChart();
+      else if (input.takePressed("crew")) ui.openCrew();
       else if (input.takePressed("inspect")) ui.inspectFocus();
       else if (input.takePressed("build")) ui.openBuild();
       else {
@@ -474,6 +488,9 @@ export async function createGame(root: HTMLElement, restart: () => void): Promis
       time,
       reducedMotion: settings.reducedMotion,
       showGrid,
+      crew: world.crew,
+      previousCrew: session.paused ? null : session.previousCrew,
+      freshNote: freshNote(world),
       sea:
         world.place === "sea"
           ? {
@@ -492,6 +509,7 @@ export async function createGame(root: HTMLElement, restart: () => void): Promis
       lamp: world.devices.lamp,
       beacon: world.devices.beacon,
     });
+    ui.showSpeech(view.cameraCentre);
     if (ui.perfVisible) ui.setPerf(perfLines());
     else ui.setPerf([]);
     publish();

@@ -137,8 +137,8 @@ export const RECIPES: readonly Recipe[] = [
   precise("I119", [one("I059"), one("I023")]),
   precise("I120", [one("I060"), one("I024")]),
 
-  // Hand tools; the second and third tiers use up the one before. The socket key, net wand and
-  // signal paddle wait for the systems that give them a job.
+  // Hand tools; the second and third tiers use up the one before. The socket key and signal paddle
+  // wait for the systems that give them a job.
   bench("I121", [one("I062"), one("I064")], 8),
   bench("I122", [one("I121"), one("I083")], 16),
   bench("I123", [one("I122"), one("I120")], 24),
@@ -154,6 +154,9 @@ export const RECIPES: readonly Recipe[] = [
   bench("I136", [one("I073"), one("I080")], 8),
   bench("I137", [one("I136"), one("I096")], 16),
   bench("I138", [one("I137"), one("I111")], 24),
+  bench("I139", [one("I068"), one("I072")], 8),
+  bench("I140", [one("I139"), one("I086")], 16),
+  bench("I141", [one("I140"), one("I107")], 24),
   bench("I142", [one("I077"), one("I062")], 8),
   bench("I143", [one("I142"), one("I093")], 16),
   bench("I144", [one("I143"), one("I116")], 24),
@@ -169,6 +172,8 @@ export const RECIPES: readonly Recipe[] = [
   ),
 
   install("I172", [one("I073"), one("I080"), one("I082")]),
+  // Tank feed.
+  bench("I454", [one("I069"), one("I265")], 6),
 ];
 
 export function recipeSeconds(recipe: Recipe): number {

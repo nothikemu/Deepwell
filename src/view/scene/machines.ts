@@ -340,7 +340,7 @@ export class Machines {
       weld(wheel);
       group.add(wheel);
       return (d, frame) => {
-        if (d.kind === "dynamo" && d.pedalled) wheel.rotation.z -= frame.dt * 7;
+        if (d.kind === "dynamo" && (d.pedalled || d.assisted)) wheel.rotation.z -= frame.dt * 7;
       };
     }
     if (device.kind === "fan") {

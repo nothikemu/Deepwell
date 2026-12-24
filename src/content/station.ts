@@ -105,7 +105,11 @@ export const SEGMENTS: readonly SegmentSpec[] = [
   part("bus", "run", 0, 71, 27),
   part("bus", "elbow", 2, 72, 27),
   // Up through the habitation floor to the wall lamp, with a tap for the precision table.
-  ...down("bus", 43, 19, 20),
+  part("bus", "junction", 1, 43, 19),
+  part("bus", "run", 1, 43, 20),
+  ...across("bus", 44, 65, 19),
+  part("bus", "elbow", 2, 66, 19),
+  part("bus", "run", 1, 66, 20),
   part("bus", "junction", 3, 43, 21),
   ...down("bus", 43, 22, 26),
   part("bus", "elbow", 1, 43, 18),
@@ -157,6 +161,9 @@ export type DeviceSpec =
   | { kind: "kiln"; id: string; x: number; y: number }
   | { kind: "precision"; id: string; x: number; y: number }
   | { kind: "tide"; id: string; x: number; y: number }
+  | { kind: "range"; id: string; x: number; y: number }
+  | { kind: "aerator"; id: string; x: number; y: number }
+  | { kind: "radio"; id: string; x: number; y: number }
   | { kind: "grate"; id: string; x: number; y: number }
   | { kind: "outfall"; id: string; x: number; y: number }
   | { kind: "vent"; id: string; x: number; y: number };
@@ -195,6 +202,10 @@ export const DEVICES: readonly DeviceSpec[] = [
   // The public kiln and precision table the refined stock needs.
   { kind: "kiln", id: "kiln.deck", x: 72, y: 13 },
   { kind: "precision", id: "precision.hab", x: 34, y: 21 },
+  // The galley, the radio and the brood tank.
+  { kind: "range", id: "range.hab", x: 65, y: 21 },
+  { kind: "radio", id: "radio.hab", x: 41, y: 21 },
+  { kind: "aerator", id: "tank.works", x: 32, y: 27 },
   { kind: "outfall", id: "outfall.aft", x: 74, y: 30 },
 ];
 
@@ -216,6 +227,14 @@ export const STATION_FIXTURES: readonly FixtureSpec[] = [
   { id: "lever.vent", kind: "lever", column: 59, floorRow: 30, device: "vent.aft" },
   { id: "strainer.landing", kind: "chest", column: 77, floorRow: 36, container: "strainer" },
   { id: "kiln.works", kind: "kiln", column: 73, floorRow: 16 },
+  // The galley, the grow beds, the brood tank and the radio.
+  { id: "pantry.galley", kind: "chest", column: 64, floorRow: 23, container: "pantry" },
+  { id: "counter.mess", kind: "counter", column: 61, floorRow: 23 },
+  { id: "range.galley", kind: "range", column: 67, floorRow: 23 },
+  { id: "bed.a", kind: "bed", column: 20.5, floorRow: 16 },
+  { id: "bed.b", kind: "bed", column: 25.5, floorRow: 16 },
+  { id: "tank.brood", kind: "brood", column: 31.5, floorRow: 30 },
+  { id: "radio.shelf", kind: "radio", column: 41, floorRow: 23 },
   { id: "precision.works", kind: "precision", column: 35, floorRow: 23 },
   { id: "mount.tide", kind: "mount", column: 81, floorRow: 36 },
 ];
@@ -248,7 +267,27 @@ export const STRAINER_CYCLE: readonly ItemId[] = ["I001", "I002", "I003", "I004"
 export const STRAINER_BUNDLE = 2;
 
 /** Everything reachable without diving: crate, spares and strainer salvage. */
+/** The galley pantry on the first morning: a few days of food and seed to keep growing it. */
+export const PANTRY_STOCK: readonly { item: ItemId; count: number }[] = [
+  { item: "I265", count: 8 },
+  { item: "I266", count: 6 },
+  { item: "I267", count: 5 },
+  { item: "I268", count: 4 },
+  { item: "I269", count: 8 },
+  { item: "I270", count: 4 },
+  { item: "I271", count: 4 },
+  { item: "I272", count: 3 },
+  { item: "I280", count: 6 },
+  { item: "I235", count: 4 },
+  { item: "I236", count: 3 },
+  { item: "I237", count: 2 },
+  { item: "I239", count: 3 },
+  { item: "I241", count: 3 },
+  { item: "I250", count: 2 },
+];
+
 export const BOOTSTRAP_STOCK: readonly ItemId[] = [
+  ...PANTRY_STOCK.map((s) => s.item),
   "I001",
   "I002",
   "I003",

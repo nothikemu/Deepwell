@@ -35,7 +35,12 @@ strength). To replace one with hand art:
 
 Models are assembled in code in `src/view/models/` from boxes, cylinders and tubes. The figure
 (`watchkeeper.ts`) steps poses at pixel-art rates: idle 4 frames at 4 fps, walk 8 at 10 fps, climb
-6 tied to distance, land 3, reach 4. Bean and the residents arrive in M4.
+6 tied to distance, land 3, reach 4. The five residents reuse it with their own colours, an
+accessory and a keepsake, plus sit, eat, work, talk, fiddle, cough and sleep poses. Bean
+(`models/cat.ts`) walks, sits and curls up.
+
+The sea is drawn by `src/view/dive/`: chunk meshes textured from the `rockAtlas` sheet (fourteen
+64 px tiles, one per rock in id order), props, the diver and field scenery.
 
 Machines, pipes, cables, loose water, haze and build marks are drawn by
 `src/view/scene/machines.ts` from the station state. Item icons are 16 × 16 pixel shapes in

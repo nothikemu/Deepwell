@@ -19,9 +19,16 @@ const give = (world: World, item: ItemId, count: number) => {
   world.inventory = giveItems(world.inventory, item, count, ["pack"])!;
 };
 const bank = (world: World) => world.station.devices.find((d) => d.id === "bank.works")!;
-/** The earlier repair: the kiln and the tide wheel sit beyond the broken cable. */
+/**
+ * The earlier repair: the kiln and the tide wheel sit beyond the broken cable. The crew are stood
+ * down and the tank emptied so only the thing under test draws power.
+ */
 const mended = () => {
   const world = createWorld();
+  for (const job of Object.keys(world.crew.priorities) as (keyof typeof world.crew.priorities)[]) {
+    world.crew.priorities[job] = 0;
+  }
+  world.crew.tank.fish = [];
   for (const segment of world.station.segments)
     if (segment.state === "broken") segment.state = "intact";
   return world;
@@ -29,9 +36,9 @@ const mended = () => {
 /** One bank moves six units a minute; the kiln draws eight. A second, tapped off the bus. */
 const withSecondBank = () => {
   const world = mended();
-  const tap = world.station.segments.find((s) => s.medium === "bus" && s.x === 31 && s.y === 27)!;
+  const tap = world.station.segments.find((s) => s.medium === "bus" && s.x === 30 && s.y === 27)!;
   Object.assign(tap, { shape: "junction", rotation: 2 });
-  const second = createDevice({ kind: "bank", id: "bank.second", x: 31, y: 28, charge: 600 });
+  const second = createDevice({ kind: "bank", id: "bank.second", x: 30, y: 28, charge: 600 });
   world.station.devices.push(second);
   return world;
 };

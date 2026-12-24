@@ -243,7 +243,12 @@ function spill(state: StationState, segment: Segment): void {
 
 type Outcome = { inventory: InventoryState } | { blocked: "no_part" | "no_room" };
 
-function complete(state: StationState, inventory: InventoryState, order: Order): Outcome {
+/** Do the finished job, spending its part from the pack. */
+export function completeOrder(
+  state: StationState,
+  inventory: InventoryState,
+  order: Order,
+): Outcome {
   if (order.kind === "repair") {
     const segment = segmentById(state, order.segment);
     if (!segment) return { inventory };
@@ -405,7 +410,7 @@ export function advanceWork(
   if (order) {
     order.progress = Math.min(order.total, order.progress + 1);
     if (order.progress < order.total) return { inventory, events };
-    const outcome = complete(state, inventory, order);
+    const outcome = completeOrder(state, inventory, order);
     if ("blocked" in outcome) {
       if (order.blocked !== outcome.blocked)
         events.push({ type: "work_blocked", reason: outcome.blocked });

@@ -26,6 +26,8 @@ never copy it into the game bundle. This short file stays short so it can load e
 - Station air is averaged per room; liquid water is per cell (M2 decision, DESIGN.md).
 - Sea terrain is a pure function of the seed; store only edits (dug cells, switches), never
   generated cells. Keep the guaranteed route cut last.
+- Crew tasks claim what they use through leases; every path that drops a task goes through
+  `release`, which returns unused food and water.
 
 ## Commands
 

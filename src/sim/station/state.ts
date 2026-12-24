@@ -25,6 +25,10 @@ export const FAN_DEMAND = perStep(2);
 export const KILN_DEMAND = perStep(8);
 export const PRECISION_DEMAND = perStep(5);
 export const TIDE_OUTPUT = perStep(16);
+/** The galley range, the tank aerator and the radio draw only while in use. */
+export const RANGE_DEMAND = perStep(4);
+export const AERATOR_DEMAND = perStep(5);
+export const RADIO_DEMAND = perStep(2);
 /** Calendar minutes of each running and slack half of the tide. */
 export const TIDE_MINUTES = 90;
 export const LAMP_DEMAND = perStep(0.2);
@@ -65,6 +69,8 @@ export interface Bank extends Base {
 export interface Dynamo extends Base {
   kind: "dynamo";
   pedalled: boolean;
+  /** Someone else aboard is pedalling it. */
+  assisted: boolean;
 }
 export interface Fan extends Base {
   kind: "fan";
@@ -118,7 +124,7 @@ export interface Vent extends Base {
 }
 /** A powered bench: draws only while someone works a job on it. */
 export interface Bench extends Base {
-  kind: "kiln" | "precision";
+  kind: "kiln" | "precision" | "range" | "aerator" | "radio";
   rank: number;
   powered: boolean;
   since: number;
@@ -193,6 +199,8 @@ export interface StationState {
   crafting: Record<CraftStation, Job | null>;
   /** The powered bench someone is working at, if any. */
   attending: "kiln" | "precision" | null;
+  /** Galley and radio equipment the crew is using this tick. */
+  running: { range: boolean; aerator: boolean; radio: boolean };
   orders: Order[];
   nextId: number;
   /** Bumped whenever anything is laid, removed or switched. */
@@ -213,7 +221,7 @@ export function createDevice(spec: DeviceSpec): Device {
     case "bank":
       return { kind: "bank", id, x, y, w: 2, h: 2, charge: spec.charge * PARTS_PER_UNIT };
     case "dynamo":
-      return { kind: "dynamo", id, x, y, w: 2, h: 2, pedalled: false };
+      return { kind: "dynamo", id, x, y, w: 2, h: 2, pedalled: false, assisted: false };
     case "fan":
       return {
         kind: "fan",
@@ -280,6 +288,13 @@ export function createDevice(spec: DeviceSpec): Device {
       return { kind: "precision", id, x, y, w: 3, h: 2, rank: 2, powered: false, since: 1000 };
     case "tide":
       return { kind: "tide", id, x, y, w: 3, h: 3, turning: false };
+    case "range":
+      return { kind: "range", id, x, y, w: 3, h: 2, rank: 1, powered: false, since: 1000 };
+    case "aerator":
+      // Just the pump: a larger footprint would bridge gaps in any cable behind the tank.
+      return { kind: "aerator", id, x, y, w: 1, h: 1, rank: 1, powered: false, since: 1000 };
+    case "radio":
+      return { kind: "radio", id, x, y, w: 1, h: 1, rank: 3, powered: false, since: 1000 };
   }
 }
 
@@ -350,6 +365,7 @@ export function createStation(deckCells: number): StationState {
     },
     crafting: { press: null, bench: null, kiln: null, precision: null },
     attending: null,
+    running: { range: false, aerator: false, radio: false },
     orders: [],
     nextId,
     revision: 0,

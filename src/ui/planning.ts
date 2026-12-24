@@ -103,7 +103,8 @@ export function removableAt(state: StationState, x: number, y: number): Target |
 const ENDS: Record<Medium, { anchor: (d: Device) => boolean; served: (d: Device) => boolean }> = {
   bus: {
     anchor: (d) => d.kind === "bank" || d.kind === "dynamo",
-    served: (d) => d.kind === "fan" || d.kind === "lamp",
+    served: (d) =>
+      ["fan", "lamp", "kiln", "precision", "range", "aerator", "radio"].includes(d.kind),
   },
   signal: { anchor: (d) => d.kind === "gauge", served: (d) => d.kind === "fan" },
   fresh: {

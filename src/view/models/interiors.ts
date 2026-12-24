@@ -227,6 +227,7 @@ export function buildHabitation(
 
   bunk(kit, 19, floor, "fabricRed");
   bunk(kit, 74.6, floor, "fabricBlue");
+  bunk(kit, 49.75, floor, "fabricRed");
   bench(kit, 29, floor);
   shelf(kit, 28.6, floor + 2.6);
   messTable(kit, 55, floor);

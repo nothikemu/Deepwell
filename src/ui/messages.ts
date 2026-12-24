@@ -87,6 +87,12 @@ export function captionFor(event: WorldEvent): string | null {
       return event.count > 0 ? `Recovered ${countOf(event.count, "find")} from your bundle.` : null;
     case "trace_found":
       return `Archive trace: ${getItem(event.item).name}.`;
+    case "bark":
+      return event.speaker === "Bean" ? event.text : `${event.speaker}: “${event.text}”`;
+    case "cooked":
+      return `The galley has ${getItem(event.item).name} ready.`;
+    case "fish_netted":
+      return `Netted a ${getItem(event.item).name}, alive.`;
     case "fish_seen":
       return `Noted in the log: ${getItem(event.item).name}.`;
     case "landmark_seen":
