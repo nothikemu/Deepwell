@@ -66,6 +66,8 @@ export function cursorMark(
 
 const orderSize = (state: StationState, order: Order): [number, number] => {
   if (order.kind === "build") return placeableFor(order.item)?.type === "device" ? [2, 2] : [1, 1];
+  if (order.kind === "deck") return [3, 1];
+  if (order.kind === "move") return [2, 2];
   if (order.kind !== "service" && order.kind !== "dismantle" && order.kind !== "rotate")
     return [1, 1];
   if (order.kind !== "service" && order.segment !== null) return [1, 1];

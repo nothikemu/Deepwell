@@ -28,6 +28,8 @@ never copy it into the game bundle. This short file stays short so it can load e
   generated cells. Keep the guaranteed route cut last.
 - Crew tasks claim what they use through leases; every path that drops a task goes through
   `release`, which returns unused food and water.
+- A save holds the whole world except floors and walls. A change to saved shapes needs a schema
+  bump, a migration and a frozen fixture; round trips must stay tick for tick.
 - Physical trouble (fire, breaches, wear, sealed doors) changes station state only through the
   environment step, with a ledger entry for every gain and loss; each incident is logged as cause,
   warning, decision, recovery.

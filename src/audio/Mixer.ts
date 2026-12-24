@@ -14,7 +14,7 @@ export class Mixer {
     if (this.context || typeof AudioContext === "undefined") return;
     this.context = new AudioContext();
     this.master = this.context.createGain();
-    this.master.gain.value = this.muted ? 0 : 0.6;
+    this.level();
     this.master.connect(this.context.destination);
     const length = Math.floor(this.context.sampleRate * 0.25);
     this.noise = this.context.createBuffer(1, length, this.context.sampleRate);
@@ -26,9 +26,20 @@ export class Mixer {
     }
   }
 
+  private volume = 1;
+
   setMuted(muted: boolean): void {
     this.muted = muted;
-    if (this.master) this.master.gain.value = muted ? 0 : 0.6;
+    this.level();
+  }
+
+  setVolume(volume: number): void {
+    this.volume = volume;
+    this.level();
+  }
+
+  private level(): void {
+    if (this.master) this.master.gain.value = this.muted ? 0 : 0.6 * this.volume;
   }
 
   play(id: CueId): void {

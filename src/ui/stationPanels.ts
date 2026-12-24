@@ -184,6 +184,14 @@ export function renderInspect(
     panel.append(kit.buttonRow(row));
     if (segment.amount > 0) panel.append(el("p", "quiet", "Taking it up spills what it holds."));
   }
+  if (device && (device.kind === "bank" || device.kind === "dynamo" || device.kind === "fan")) {
+    panel.append(
+      kit.buttonRow([
+        ["i:move-left", "Move it left"],
+        ["i:move-right", "Move it right"],
+      ]),
+    );
+  }
   if (device && REMOVABLE.includes(device.kind)) {
     const label = options.confirm ? "Yes, take it down" : "Take it down";
     panel.append(kit.buttonRow([["i:dismantle", label]]));

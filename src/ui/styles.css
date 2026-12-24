@@ -875,3 +875,42 @@ kbd {
 .log li.recovery {
   color: var(--teal);
 }
+
+.panel.saves,
+.panel.projects,
+.panel.voice,
+.panel.raft {
+  max-width: min(calc(var(--u) * 320), 96%);
+}
+
+.panel input.name {
+  width: calc(var(--u) * 140);
+  background: #0d1620;
+  color: inherit;
+  border: 1px solid #73808a;
+  border-radius: calc(var(--u) * 2);
+  padding: 0.3em 0.5em;
+  font: inherit;
+}
+
+.panel input.name.focused {
+  border-color: var(--glow);
+}
+
+#app.high-contrast .panel {
+  background: #05090f;
+  border: 2px solid #ffffff;
+}
+
+#app.high-contrast .panel button,
+#app.high-contrast .hud .alert,
+#app.high-contrast .prompt,
+#app.high-contrast .caption {
+  border: 1px solid #ffffff;
+  background: #000000;
+  color: #ffffff;
+}
+
+#app.high-contrast .quiet {
+  color: #e6e6e6;
+}

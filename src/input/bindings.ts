@@ -175,3 +175,25 @@ export function bindingLabel(
   const key = keys[0];
   return key === undefined ? "–" : keyName(key);
 }
+
+/** Movement on IJKL, actions under the left hand. Arrows keep working. */
+export function leftHandedBindings(): Bindings {
+  const next = restoreDefaults();
+  const set = (action: Action, ...keys: string[]) => {
+    next[action] = { ...next[action], keys };
+  };
+  set("left", "KeyJ", "ArrowLeft");
+  set("right", "KeyL", "ArrowRight");
+  set("up", "KeyI", "ArrowUp");
+  set("down", "KeyK", "ArrowDown");
+  set("interact", "KeyU");
+  set("inspect", "KeyO");
+  set("lamp", "Semicolon");
+  set("build", "KeyH");
+  set("overlay", "KeyY");
+  set("chart", "KeyN");
+  set("crew", "KeyM");
+  set("quickPrev", "Comma");
+  set("quickNext", "Period");
+  return next;
+}

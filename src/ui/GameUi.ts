@@ -16,15 +16,33 @@ import {
   type Action,
 } from "../input/bindings";
 import type { InputState } from "../input/InputState";
-import { TEXT_SCALES, type Settings } from "../platform/settings";
+import {
+  DEAD_ZONES,
+  defaultSettings,
+  TEXT_SCALES,
+  VISIONS,
+  VOLUMES,
+  type Settings,
+  type Vision,
+} from "../platform/settings";
+import { leftHandedBindings } from "../input/bindings";
+import { ASSIST_NAMES, type Assist } from "../content/hazards";
 import { placeableFor } from "../content/utilities";
 import { phaseOfMinute, TICKS_PER_MINUTE } from "../sim/calendar";
 import { countItem, type ContainerId, type SlotRef, type Stack } from "../sim/inventory/inventory";
 import { reachable } from "../sim/interaction/interaction";
 import { alerts, roomReadout } from "../sim/station/inspect";
 import { BANK_CAPACITY, devicesOf } from "../sim/station/state";
-import { activeWork, reserved, type CraftStation } from "../sim/station/work";
-import { DIVE_GATE, ENV_TICKS, gridOf, IDLE_INPUT, workerOf, worldTargets } from "../sim/world";
+import { activeWork, moveProblem, reserved, type CraftStation } from "../sim/station/work";
+import {
+  DIVE_GATE,
+  ENV_TICKS,
+  gridOf,
+  IDLE_INPUT,
+  workerOf,
+  worldTargets,
+  type World,
+} from "../sim/world";
 import { subToPx } from "../core/units";
 import { LOGICAL_HEIGHT, LOGICAL_WIDTH } from "../view/viewport";
 import { OVERLAYS, type Mark, type Overlay, type Trace } from "../view/marks";
@@ -43,6 +61,12 @@ import {
   type Tool,
 } from "./planning";
 import { forecast, hazardAlerts } from "./hazardPanels";
+import { renderProjects, renderRaft, renderSaves, renderVoice } from "./longPanels";
+import type { SavesPort } from "../app/savesPort";
+import type { SlotSummary } from "../app/Saves";
+import type { ProjectId } from "../content/projects";
+import type { ProjectAction } from "../sim/projects";
+import { displayable } from "../sim/build/decor";
 import {
   calendarName,
   hhmm,
@@ -101,6 +125,10 @@ type Panel =
   | { kind: "map" }
   | { kind: "festival" }
   | { kind: "shed" }
+  | { kind: "saves"; slots: SlotSummary[] | null; confirm: string | null }
+  | { kind: "projects"; name: string }
+  | { kind: "voice" }
+  | { kind: "raft" }
   | { kind: "crew" }
   | { kind: "beds"; bed: number }
   | { kind: "tank" }
@@ -116,11 +144,21 @@ interface Split {
 }
 
 export interface UiCallbacks {
-  restart(): void;
+  restart(next?: { world: World; note: string }): void;
+  saves: SavesPort;
   settingsChanged(settings: Settings): void;
 }
 
 const CAPTION_SECONDS = 3.6;
+const VISION_NAMES: Record<Vision, string> = {
+  off: "Off",
+  protan: "Protan",
+  deutan: "Deutan",
+  tritan: "Tritan",
+};
+/** The next choice in a list, either way round. */
+const cycle = <T>(list: readonly T[], value: T, step: number): T =>
+  list[(list.indexOf(value) + step + list.length) % list.length]!;
 const PLAY_ACTIONS = ACTIONS.filter((a) => !a.startsWith("dev"));
 const ACTION_NAMES: Record<Action, string> = {
   left: "Walk left",
@@ -401,6 +439,8 @@ export class GameUi implements PanelKit {
       if (event.type === "festival_opened") this.openView({ kind: "festival" });
       if (event.type === "person_opened") this.openView({ kind: "person", id: event.who });
       if (event.type === "scene_opened") this.openView({ kind: "scene" });
+      if (event.type === "raft_opened") this.openView({ kind: "raft" });
+      if (event.type === "boss_ready") this.openView({ kind: "voice" });
       if (event.type === "voyage_held") this.openView({ kind: "held" });
       // A rescue, a surfacing or an arrival ends whatever was open.
       if (
@@ -648,6 +688,103 @@ export class GameUi implements PanelKit {
     }
   }
 
+  private nameKey(code: string): void {
+    if (code === "Escape") return this.back();
+    if (code === "Enter" || code === "NumpadEnter") return void this.longAction("rename");
+    if (code === "ArrowDown") this.navigate("down");
+    if (code === "ArrowUp") this.navigate("up");
+  }
+
+  openProjects(): void {
+    this.panel = { kind: "projects", name: this.session.world.name };
+    this.focus = "v:rename";
+    this.enter("panel");
+  }
+
+  private openSaves(): void {
+    this.panel = { kind: "saves", slots: null, confirm: null };
+    this.focus = "b:back";
+    this.render();
+    void this.refreshSaves();
+  }
+
+  private async refreshSaves(): Promise<void> {
+    const slots = await this.callbacks.saves.list().catch(() => []);
+    if (this.panel.kind !== "saves") return;
+    this.panel = { ...this.panel, slots };
+    this.render();
+  }
+
+  /** Buttons on the save, project, voice and raft panels. Risky ones ask twice. */
+  private async longAction(action: string): Promise<void> {
+    const [verb, a, b, c] = action.split(":");
+    const world = this.session.world;
+    const saves = this.callbacks.saves;
+    if (this.panel.kind === "saves") {
+      const slot = a!;
+      const key = `${verb}:${slot}`;
+      const occupied = this.panel.slots?.some((s) => s.slot === slot) ?? false;
+      const risky = verb === "load" || verb === "delete" || (verb === "save" && occupied);
+      if (risky && this.panel.confirm !== key) {
+        this.panel = { ...this.panel, confirm: key };
+        return this.render();
+      }
+      this.panel = { ...this.panel, confirm: null };
+      if (verb === "save") this.say(await saves.save(slot, world));
+      if (verb === "export") this.say(await saves.export(slot));
+      if (verb === "import") this.say(await saves.import(slot));
+      if (verb === "delete") await saves.remove(slot);
+      if (verb === "load") {
+        const loaded = await saves.load(slot);
+        if (typeof loaded === "string") this.say(loaded);
+        else return this.callbacks.restart(loaded);
+      }
+      return this.refreshSaves();
+    }
+    switch (verb) {
+      case "rename": {
+        const box = this.layer.querySelector<HTMLInputElement>("input.name");
+        if (this.dispatch({ kind: "rename", name: box?.value ?? "" })) this.refreshName();
+        return;
+      }
+      case "project":
+        this.dispatch({ kind: "project", id: a as ProjectId, action: b as ProjectAction });
+        return;
+      case "extend":
+        if (
+          this.dispatch({
+            kind: "extend",
+            module: a as "span" | "frame",
+            row: Number(b),
+            column: Number(c),
+          })
+        )
+          this.close();
+        return;
+      case "remove":
+        this.dispatch({ kind: "removeModule", id: Number(a) });
+        return;
+      case "decorate":
+        if (this.dispatch({ kind: "decorate", item: a as Item })) this.close();
+        return;
+      case "voice":
+        if (this.dispatch({ kind: "resolve", choice: a as "answered" | "kept" | "left" }))
+          this.close();
+        return;
+      case "raft":
+        this.dispatch({ kind: "raftBuy", item: a as Item, stamp: stampOf(world) });
+        return;
+      default:
+        return;
+    }
+  }
+
+  private refreshName(): void {
+    if (this.panel.kind === "projects")
+      this.panel = { kind: "projects", name: this.session.world.name };
+    this.render();
+  }
+
   private openView(
     panel: Extract<
       Panel,
@@ -666,7 +803,9 @@ export class GameUi implements PanelKit {
           | "ledger"
           | "map"
           | "festival"
-          | "shed";
+          | "shed"
+          | "voice"
+          | "raft";
       }
     >,
   ) {
@@ -817,7 +956,14 @@ export class GameUi implements PanelKit {
       case "map":
       case "festival":
       case "shed":
+      case "voice":
+      case "raft":
         return this.close();
+      case "saves":
+      case "projects":
+        this.panel = { kind: "pause" };
+        this.focus = "b:resume";
+        return this.render();
       case "held":
         // The boat waits for an answer.
         return;
@@ -846,6 +992,7 @@ export class GameUi implements PanelKit {
     if (this.panel.kind === "controls" && this.panel.capturing) return this.captureKey(code);
     if (this.panel.kind === "build") return this.buildKey(code);
     if (this.panel.kind === "craft" && this.focus === "f:search") return this.searchKey(code);
+    if (this.panel.kind === "projects" && this.focus === "f:name") return this.nameKey(code);
     if (bindings.back.keys.includes(code)) return this.back();
     if (bindings.inventory.keys.includes(code)) {
       return this.panel.kind === "items" ? this.close() : this.back();
@@ -984,6 +1131,7 @@ export class GameUi implements PanelKit {
     if (type === "w") return this.crewAction(id.slice(2));
     if (type === "t" && id.startsWith("t:") && this.panel.kind !== "build")
       return this.townAction(id.slice(2));
+    if (type === "v") return void this.longAction(id.slice(2));
     if (type === "o") return this.openInspect(id.slice(2));
     if (type === "i") return this.inspectAction(a!);
     if (type === "t" && this.panel.kind === "build") {
@@ -1024,6 +1172,10 @@ export class GameUi implements PanelKit {
         this.panel = { kind: "settings" };
         this.focus = "s:text";
         return this.render();
+      case "saves":
+        return this.openSaves();
+      case "projects":
+        return this.openProjects();
       case "restart":
         if (this.confirmRestart) return this.callbacks.restart();
         this.confirmRestart = true;
@@ -1122,6 +1274,19 @@ export class GameUi implements PanelKit {
       case "service":
         if (this.dispatch({ kind: "service", device: target })) this.close();
         return;
+      case "move-left":
+      case "move-right": {
+        if (!device) return;
+        const step = action === "move-left" ? -1 : 1;
+        for (let far = 1; far <= 24; far += 1) {
+          const x = device.x + step * far;
+          if (moveProblem(this.station, target, x, device.y)) continue;
+          if (this.dispatch({ kind: "shift", device: target, x, y: device.y })) this.close();
+          return;
+        }
+        this.say("Nowhere to put it that way.");
+        return;
+      }
       case "dismantle":
         if (device && !this.panel.confirm) {
           this.panel.confirm = true;
@@ -1278,6 +1443,7 @@ export class GameUi implements PanelKit {
     const stack = inventory.containers.pack?.find((s) => s?.id === id) ?? null;
     if (!stack) return this.say(`Quick slot ${index + 1} is empty.`);
     if (stack.item === "I121") return this.input.press("lamp");
+    if (displayable(stack.item)) return void this.dispatch({ kind: "decorate", item: stack.item });
     if (placeableFor(stack.item)) return this.openBuild(stack.item);
     this.say(
       `${countOf(stack.count, getItem(stack.item).name)}. Stand by the fault or station that needs it.`,
@@ -1300,7 +1466,23 @@ export class GameUi implements PanelKit {
     } else if (name === "motion")
       this.changeSettings({ reducedMotion: !this.settings.reducedMotion });
     else if (name === "captions") this.changeSettings({ captions: !this.settings.captions });
-    else if (name === "sound") this.changeSettings({ sound: !this.settings.sound });
+    else if (name === "volume") {
+      this.changeSettings({ volume: cycle(VOLUMES, this.settings.volume, step) });
+    } else if (name === "contrast") this.changeSettings({ contrast: !this.settings.contrast });
+    else if (name === "vision") {
+      this.changeSettings({ vision: cycle(VISIONS, this.settings.vision, step) });
+    } else if (name === "deadzone") {
+      this.changeSettings({ deadZone: cycle(DEAD_ZONES, this.settings.deadZone, step) });
+    } else if (name === "left") {
+      this.changeSettings({ bindings: leftHandedBindings() });
+      this.say("Left-handed keys set. Controls can change them.");
+    } else if (name === "reset") {
+      this.changeSettings(defaultSettings(false));
+      this.say("Settings back to the start. Saves are untouched.");
+    } else if (name === "assist") {
+      const levels = Object.keys(ASSIST_NAMES) as Assist[];
+      this.dispatch({ kind: "assist", level: cycle(levels, this.session.world.assist, step) });
+    } else if (name === "sound") this.changeSettings({ sound: !this.settings.sound });
     else if (name === "render") {
       this.changeSettings({
         renderMode: this.settings.renderMode === "smooth" ? "crisp" : "smooth",
@@ -1505,6 +1687,18 @@ export class GameUi implements PanelKit {
       case "shed":
         renderShed(this, panel);
         break;
+      case "saves":
+        renderSaves(this, panel, this.callbacks.saves, this.panel.slots, this.panel.confirm);
+        break;
+      case "projects":
+        renderProjects(this, panel, this.session.world, this.panel.name);
+        break;
+      case "voice":
+        renderVoice(this, panel);
+        break;
+      case "raft":
+        renderRaft(this, panel, this.session.world);
+        break;
       case "counter":
         renderCounter(this, panel, this.session.world);
         break;
@@ -1521,11 +1715,15 @@ export class GameUi implements PanelKit {
         }
         for (const [id, label] of [
           ["b:resume", "Resume"],
+          ["b:saves", "Save and load"],
+          ["b:projects", "The station and its projects"],
           ["b:controls", "Controls"],
           ["b:settings", "Settings"],
           [
             "b:restart",
-            this.confirmRestart ? "Yes, restart and lose progress" : "Restart from morning",
+            this.confirmRestart
+              ? "Yes, restart and lose progress not in a slot"
+              : "Restart from morning",
           ],
         ] as const) {
           panel.append(this.buttonRow([[id, label]]));
@@ -1635,6 +1833,13 @@ export class GameUi implements PanelKit {
       ["s:captions", "Sound captions", this.settings.captions ? "On" : "Off"],
       ["s:sound", "Sound", this.settings.sound ? "On" : "Off"],
       ["s:render", "Picture", this.settings.renderMode === "smooth" ? "Smooth 3D" : "Crisp pixels"],
+      ["s:volume", "Volume", `${Math.round(this.settings.volume * 100)}%`],
+      ["s:contrast", "Contrast", this.settings.contrast ? "High" : "Normal"],
+      ["s:vision", "Colour vision preview", VISION_NAMES[this.settings.vision]],
+      ["s:deadzone", "Stick dead zone", `${Math.round(this.settings.deadZone * 100)}%`],
+      ["s:assist", "Difficulty (this station)", ASSIST_NAMES[this.session.world.assist]],
+      ["s:left", "Left-handed keys", "Set"],
+      ["s:reset", "All settings", "Reset"],
     ];
     for (const [id, label, value] of rows) {
       const button = this.cell(id, "setting");
@@ -1836,6 +2041,12 @@ export class GameUi implements PanelKit {
         return "Take what the crab gathered";
       case "rival":
         return "Hail the Tern's diver";
+      case "redirect":
+        return "Shove the hot shell toward its cradle";
+      case "flag":
+        return focus.index === 2 ? "Throw the outer switch" : "Set the delivery flag";
+      case "listen":
+        return "Listen to the voice";
     }
   }
 
@@ -2012,6 +2223,12 @@ export class GameUi implements PanelKit {
         return "Bail this out";
       case "cat":
         return "Stroke Bean";
+      case "decor": {
+        const d = world.decor.find((o) => `decor.${o.id}` === fixture.id);
+        return d ? `Take down the ${getItem(d.item).name}` : null;
+      }
+      case "raft":
+        return "Shop at the raft market";
       case "mount":
         return station.devices.some((d) => d.kind === "tide")
           ? "Check the tide wheel"

@@ -37,6 +37,7 @@ export const WORK_TICKS = {
   patch: 180,
   bail: 150,
   service: 180,
+  move: 240,
   segment: 90,
   device: 180,
   dismantle: 120,
@@ -81,7 +82,7 @@ const pickPart = (
 export function reserved(state: StationState, item: ItemId): number {
   return state.orders.filter((o) => {
     if (o.kind === "build") return o.item === item;
-    if (o.kind === "patch" || o.kind === "service") return o.item === item;
+    if (o.kind === "patch" || o.kind === "service" || o.kind === "deck") return o.item === item;
     if (o.kind !== "repair") return false;
     const segment = segmentById(state, o.segment);
     return segment !== undefined && REPAIR_PARTS[segment.medium] === item;
@@ -291,7 +292,10 @@ function queueOn(
   if (!segment && !(device && allowed(device.kind))) return refuse("cannot_build");
   const busy = state.orders.some(
     (o) =>
-      o.kind === kind && o.segment === (segment?.id ?? null) && o.device === (device?.id ?? null),
+      (o.kind === "dismantle" || o.kind === "rotate") &&
+      o.kind === kind &&
+      o.segment === (segment?.id ?? null) &&
+      o.device === (device?.id ?? null),
   );
   if (busy) return refuse("busy");
   const x = segment?.x ?? device!.x;
@@ -321,7 +325,12 @@ export const queueRotate = (state: StationState, target: Target): Plan =>
   queueOn(state, "rotate", target, (kind) => kind === "fan");
 
 export function cancelOrder(state: StationState, id: number): void {
+  const order = state.orders.find((o) => o.id === id);
   state.orders = state.orders.filter((o) => o.id !== id);
+  // A plan taken back leaves no half-drawn deck behind; a finished one stays.
+  if (order?.kind === "deck") {
+    state.modules = state.modules.filter((m) => m.built || m.id !== order.module);
+  }
 }
 
 function spill(state: StationState, segment: Segment): void {
@@ -341,12 +350,60 @@ type Outcome = { inventory: InventoryState } | { blocked: "no_part" | "no_room" 
 const spend = (inventory: InventoryState, item: ItemId) =>
   takeItems(inventory, [[item, 1]], ["pack"]);
 
+const MOVABLE = new Set(["bank", "dynamo", "fan"]);
+
+/** Whether a machine could stand somewhere else, ignoring where it stands now. */
+export function moveProblem(state: StationState, id: string, x: number, y: number) {
+  const d = state.devices.find((o) => o.id === id);
+  if (!d || !MOVABLE.has(d.kind)) return "cannot_build" as const;
+  const without = { ...state, devices: state.devices.filter((o) => o !== d) };
+  return placementError(without, DEVICE_ITEMS[d.kind as "bank" | "dynamo" | "fan"], x, y);
+}
+
+/** Shift a machine with everything in it: charge, wear and settings go with it. */
+export function queueMove(state: StationState, id: string, x: number, y: number): Plan {
+  const problem = moveProblem(state, id, x, y);
+  if (problem) return refuse(problem);
+  if (state.orders.some((o) => o.kind === "move" && o.device === id)) return refuse("busy");
+  const floorRow = floorRowFor(x, y);
+  if (floorRow === null) return refuse("cannot_build");
+  addOrder(state, {
+    kind: "move",
+    device: id,
+    to: { x, y },
+    x,
+    y,
+    centre: x + 1,
+    floorRow,
+    total: WORK_TICKS.move,
+  });
+  return { ok: true };
+}
+
 /** Do the finished job, spending its part from the pack. */
 export function completeOrder(
   state: StationState,
   inventory: InventoryState,
   order: Order,
 ): Outcome {
+  if (order.kind === "deck") {
+    const module = state.modules.find((m) => m.id === order.module);
+    if (!module) return { inventory };
+    const next = spend(inventory, order.item);
+    if (!next) return { blocked: "no_part" };
+    state.modules = state.modules.map((m) => (m === module ? { ...m, built: true } : m));
+    state.revision += 1;
+    return { inventory: next };
+  }
+  if (order.kind === "move") {
+    const d = state.devices.find((o) => o.id === order.device);
+    if (!d) return { inventory };
+    if (moveProblem(state, order.device, order.to.x, order.to.y)) return { blocked: "no_room" };
+    d.x = order.to.x;
+    d.y = order.to.y;
+    state.revision += 1;
+    return { inventory };
+  }
   if (order.kind === "douse") {
     state.fires = state.fires.filter((f) => f.id !== order.fire);
     state.revision += 1;
@@ -580,6 +637,8 @@ const ORDER_LABELS: Record<Order["kind"], string> = {
   patch: "Patching",
   bail: "Bailing",
   service: "Servicing",
+  deck: "Raising the deck",
+  move: "Shifting the machine",
   build: "Fitting",
   dismantle: "Taking down",
   rotate: "Turning",

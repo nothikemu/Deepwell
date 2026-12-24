@@ -5,6 +5,25 @@ import { REGIONS } from "../content/sea";
 import type { DiveWarning } from "../sim/dive/dive";
 import type { RejectKey, WorldEvent } from "../sim/world";
 
+const RESOLVED: Record<string, Partial<Record<string, string>>> = {
+  porter: {
+    redirected: "The shell slides into its cradle. The Porter settles beside the warmth.",
+    waited: "The Porter gathers itself and walks on to other vents.",
+    bypassed: "You slip past the Porter to its cache.",
+  },
+  bellwether: {
+    rerouted: "The weights swing off toward empty receivers.",
+    disabled: "The inspection cone goes dark.",
+    bypassed: "You take the long way past the Bellwether.",
+  },
+  receiver: {
+    answered: "You answer. Somewhere a light stops blinking, then blinks twice.",
+    kept: "You keep the recording to yourself.",
+    left: "You leave the voice to go on calling.",
+    bypassed: "You pass beneath the waves without listening.",
+  },
+};
+
 export const REJECTIONS: Record<RejectKey, string> = {
   too_far: "Too far away. Walk up to it first.",
   locked: "Locked. The town boat hasn't called yet.",
@@ -30,6 +49,9 @@ export const REJECTIONS: Record<RejectKey, string> = {
   no_money: "Not enough chits.",
   bound: "They won't buy that.",
   too_late: "The last boat's gone. The shed by the pier is free.",
+  unsupported: "Nothing would hold it up. A frame reaches further than a span.",
+  unproven: "It needs proof first. The project board says what.",
+  closed_project: "That project isn't open for that.",
 };
 
 /** "2 Linen Patches", "1 Plate Offcut". */
@@ -96,6 +118,12 @@ export function captionFor(event: WorldEvent): string | null {
       return `Archive trace: ${getItem(event.item).name}.`;
     case "alarm":
       return event.text;
+    case "project":
+      return event.done ? `${event.name} is finished.` : `${event.stage}: done. ${event.name}.`;
+    case "reward":
+      return `For ${event.name}: a ${getItem(event.item).name} in your locker.`;
+    case "renamed":
+      return `The station is ${event.name} now.`;
     case "voyage_started":
       return event.to === "town" ? "Casting off for Port Remnant." : "Casting off for home.";
     case "arrived":
@@ -110,6 +138,18 @@ export function captionFor(event: WorldEvent): string | null {
       return event.text;
     case "tool_broken":
       return `Your ${getItem(event.item).name} gave out. The loan pick still works.`;
+    case "boss_telegraph":
+      return event.boss === "porter"
+        ? "The Ash Porter raises a forelimb. Swim high."
+        : "The Bellwether's cone finds you. Move aside.";
+    case "boss_hit":
+      return "A blow of pressure. Air lost.";
+    case "boss_window":
+      return `A quiet window: ${event.count} of 3. Something is speaking underneath.`;
+    case "boss_flag":
+      return event.set < 2 ? "One flag set. One to go." : null;
+    case "boss_resolved":
+      return RESOLVED[event.boss]?.[event.how] ?? "It lets you be.";
     case "creature_warning":
       return "The warden crab raises its claws.";
     case "creature_hit":
@@ -187,6 +227,8 @@ export function captionFor(event: WorldEvent): string | null {
         patch: "The seam holds.",
         bail: "Bailed.",
         service: "Running sweetly again.",
+        deck: "The new deck holds.",
+        move: "Set down in its new place.",
       }[event.kind];
     case "work_blocked":
       return event.reason === "no_part"

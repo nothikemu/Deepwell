@@ -56,7 +56,9 @@ export type FixtureKind =
   | "board"
   | "ledger"
   | "festival"
-  | "person";
+  | "person"
+  | "decor"
+  | "raft";
 
 export interface FixtureSpec {
   id: string;

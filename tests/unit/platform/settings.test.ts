@@ -56,3 +56,20 @@ describe("preferences", () => {
     expect(bindings.overlay.keys).toEqual(["KeyO"]);
   });
 });
+
+describe("access settings", () => {
+  it("keeps volume, contrast, colour preview and dead zone, ignoring nonsense", () => {
+    expect(defaultSettings()).toMatchObject({
+      volume: 1,
+      contrast: false,
+      vision: "off",
+      deadZone: 0.35,
+    });
+    const parsed = parseSettings(
+      JSON.stringify({ volume: 0.5, contrast: true, vision: "deutan", deadZone: 0.5 }),
+    );
+    expect(parsed).toMatchObject({ volume: 0.5, contrast: true, vision: "deutan", deadZone: 0.5 });
+    const bad = parseSettings(JSON.stringify({ volume: 7, vision: "x", deadZone: 0 }));
+    expect(bad).toMatchObject({ volume: 1, vision: "off", deadZone: 0.35 });
+  });
+});

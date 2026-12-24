@@ -49,6 +49,10 @@ export class Grid {
     this.set(x, y, this.get(x, y) | flag);
   }
 
+  isSolid(x: number, y: number): boolean {
+    return (this.get(x, y) & CellFlag.SOLID) !== 0;
+  }
+
   isBlocking(x: number, y: number): boolean {
     return (this.get(x, y) & BLOCKING) !== 0;
   }

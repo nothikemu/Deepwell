@@ -36,6 +36,7 @@ import {
   type Viewport,
 } from "../view/viewport";
 import { Session } from "./Session";
+import type { SavesPort } from "./savesPort";
 
 export interface Game {
   destroy(): void;
@@ -156,6 +157,29 @@ function ferryOf(world: World): number | null {
   return Math.min(1, near * 4);
 }
 
+/** Daltonisation preview matrices, as seen with each difference. */
+function visionFilters(): SVGSVGElement {
+  const matrices = {
+    protan: "0.567 0.433 0 0 0 0.558 0.442 0 0 0 0 0.242 0.758 0 0 0 0 0 1 0",
+    deutan: "0.625 0.375 0 0 0 0.7 0.3 0 0 0 0 0.3 0.7 0 0 0 0 0 1 0",
+    tritan: "0.95 0.05 0 0 0 0 0.433 0.567 0 0 0 0.475 0.525 0 0 0 0 0 1 0",
+  };
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("aria-hidden", "true");
+  svg.style.cssText = "position:absolute;width:0;height:0";
+  for (const [name, values] of Object.entries(matrices)) {
+    const filter = document.createElementNS(ns, "filter");
+    filter.id = `vision-${name}`;
+    const matrix = document.createElementNS(ns, "feColorMatrix");
+    matrix.setAttribute("type", "matrix");
+    matrix.setAttribute("values", values);
+    filter.append(matrix);
+    svg.append(filter);
+  }
+  return svg;
+}
+
 const lampLit = (world: World) =>
   world.devices.lamp && world.station.devices.some((d) => d.kind === "lamp" && d.powered);
 
@@ -167,19 +191,40 @@ const reaches = (event: WorldEvent) =>
   (event.type === "device_toggled" && event.device !== "handLamp") ||
   (event.type === "rejected" && event.reason === "locked");
 
-export async function createGame(root: HTMLElement, restart: () => void): Promise<Game> {
+export interface GameStart {
+  world: World;
+  note: string | null;
+  saves: SavesPort;
+}
+
+/** Autosave at least this often while playing, on top of the moments worth keeping. */
+const AUTOSAVE_SECONDS = 300;
+const KEEP_AFTER = new Set(["day_started", "arrived", "surfaced", "rescued", "project"]);
+
+export async function createGame(
+  root: HTMLElement,
+  restart: (next?: { world: World; note: string }) => void,
+  start: GameStart,
+): Promise<Game> {
   let settings: Settings = loadSettings();
   const textures = new TextureLibrary();
   await textures.loadOverrides(new URL("assets/textures/manifest.json", document.baseURI).href);
 
-  const session = new Session({ record: import.meta.env.DEV, audit: import.meta.env.DEV });
+  const session = new Session({
+    world: start.world,
+    record: import.meta.env.DEV,
+    audit: import.meta.env.DEV,
+  });
   const view = new GameView(textures, session.world.grid);
+  let keepNow = false;
+  let sinceKept = 0;
   root.replaceChildren(view.canvas);
 
   const input = new InputState();
   input.bindings = settings.bindings;
   const mixer = new Mixer();
   mixer.setMuted(!settings.sound);
+  mixer.setVolume(settings.volume);
 
   let viewport: Viewport = fitViewport(
     innerWidth,
@@ -194,14 +239,26 @@ export async function createGame(root: HTMLElement, restart: () => void): Promis
 
   const ui = new GameUi(root, session, input, mixer, settings, {
     restart,
+    saves: start.saves,
     settingsChanged: (next) => {
       settings = next;
       storeSettings(next);
       mixer.setMuted(!next.sound);
+      mixer.setVolume(next.volume);
+      preview(next);
       resize();
     },
   });
   ui.showAssetFailures(textures.failures);
+  // Colour vision preview and stronger contrast, over the whole picture.
+  const preview = (next: Settings) => {
+    view.canvas.style.filter = next.vision === "off" ? "" : `url(#vision-${next.vision})`;
+    root.classList.toggle("high-contrast", next.contrast);
+  };
+  root.append(visionFilters());
+  preview(settings);
+  if (start.note) ui.say(start.note);
+  if (!start.saves.lasting) ui.say("This browser keeps nothing. Export saves to hold on to them.");
 
   const resize = () => {
     viewport = fitViewport(innerWidth, innerHeight, devicePixelRatio || 1, settings.renderMode);
@@ -212,6 +269,7 @@ export async function createGame(root: HTMLElement, restart: () => void): Promis
 
   const unsubscribe = session.subscribe((records) => {
     for (const { event } of records) {
+      if (KEEP_AFTER.has(event.type)) keepNow = true;
       const cue = cueFor(event);
       if (cue) mixer.play(cue);
       if (reaches(event)) reached = true;
@@ -316,7 +374,7 @@ export async function createGame(root: HTMLElement, restart: () => void): Promis
       return;
     }
     padSeen = true;
-    const state = padFromGamepad(pad);
+    const state = padFromGamepad(pad, settings.deadZone);
     input.setPad(state);
     // The stick steers menus like the d-pad.
     const now = new Set(state.buttons);
@@ -407,9 +465,13 @@ export async function createGame(root: HTMLElement, restart: () => void): Promis
   };
   on("blur", blur);
   on("focus", focus);
-  document.addEventListener("visibilitychange", () => (document.hidden ? blur() : focus()), {
-    signal: listeners.signal,
-  });
+  const visibility = () => {
+    if (!document.hidden) return focus();
+    blur();
+    // A best effort; the autosaves at stable moments are what count.
+    void start.saves.save("auto", session.world);
+  };
+  document.addEventListener("visibilitychange", visibility, { signal: listeners.signal });
   on("resize", resize);
 
   // ---------------------------------------------------------------- loop
@@ -514,6 +576,13 @@ export async function createGame(root: HTMLElement, restart: () => void): Promis
 
     const world = session.world;
     const calendar = world.calendar.snapshot();
+    if (!session.paused) sinceKept += dt;
+    // Kept between ticks, when everything is settled.
+    if ((keepNow || sinceKept >= AUTOSAVE_SECONDS) && start.saves.status !== "saving") {
+      keepNow = false;
+      sinceKept = 0;
+      void start.saves.save("auto", world);
+    }
     view.render({
       motion: world.motion,
       previous: session.previousMotion,
@@ -534,6 +603,7 @@ export async function createGame(root: HTMLElement, restart: () => void): Promis
       showGrid,
       crew: world.crew,
       hazards: world.hazards,
+      world,
       town:
         world.place === "town"
           ? townFrame(

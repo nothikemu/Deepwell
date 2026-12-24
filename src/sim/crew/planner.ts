@@ -131,6 +131,8 @@ const ORDER_NAMES: Record<Order["kind"], string> = {
   patch: "Patching the seam",
   bail: "Bailing",
   service: "Servicing",
+  deck: "Raising the deck",
+  move: "Shifting a machine",
 };
 
 /** Danger, the muster, a crewmate down, fire and water: none of these wait for a shift. */

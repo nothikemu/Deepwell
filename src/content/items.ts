@@ -199,6 +199,12 @@ const MATERIALS = entries(50, [
   ["I082", "Door Gasket", "ring", ["C", "k", "c"], "A soft ring for cycling hatches."],
   ["I083", "Meter Head", "dial", ["Y", "b", "w"], "A needle you can read from another deck."],
   ["I445", "Dry Patch", "patch", ["c", "C", "w"], "Closes an ordinary pinhole."],
+  ["I446", "Wet Patch", "patch", ["t", "S", "w"], "Holds a submerged leak until you dock."],
+]);
+
+const BUILDING = entries(5, [
+  ["I365", "Weather Frame", "box", ["s", "S", "l"], "A braced piece of deck that carries itself."],
+  ["I366", "Weather Span", "run", ["b", "r", "Y"], "Planks for a short reach past the old deck."],
 ]);
 
 const KITS = entries(5, [
@@ -904,6 +910,7 @@ export const ITEMS: readonly ItemDefinition[] = [
   ...HAND_MADE,
   ...MATERIALS,
   ...KITS,
+  ...BUILDING,
   ...UTILITIES,
   ...SOURCE,
   ...REFINED,

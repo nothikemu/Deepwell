@@ -111,6 +111,31 @@ export function sell(world: World, item: ItemId, count: number, stamp: string): 
   };
 }
 
+/** The raft market at the landing, once the neighbourhood is moored: the season's seed. */
+export function raftOffers(world: World): Offer[] {
+  const { day } = world.calendar.snapshot();
+  return seasonSeeds(seasonOf(day)).map((item) => ({
+    item,
+    shelf: "seed",
+    price: buyPrice(item, factorOf(world, item)),
+  }));
+}
+
+export function raftBuy(world: World, item: ItemId, stamp: string): Trade {
+  if (stamp !== stampOf(world)) return { ok: false, reason: "stale" };
+  const offer = raftOffers(world).find((o) => o.item === item);
+  if (!offer) return { ok: false, reason: "not_here" };
+  if (world.town.chits < offer.price) return { ok: false, reason: "no_money" };
+  const next = giveItems(world.inventory, item, 1, ["pack"]);
+  if (!next) return { ok: false, reason: "no_room" };
+  world.inventory = next;
+  world.town.chits -= offer.price;
+  return {
+    ok: true,
+    events: [{ type: "traded", item, count: 1, chits: offer.price, bought: true }],
+  };
+}
+
 /** Every counter, with when it's open, so nothing needs finding twice. */
 export function services(world: World) {
   const { minute } = world.calendar.snapshot();

@@ -39,6 +39,25 @@ export function nextMeeting(id: PersonId, minute: number): string {
 
 const bark = (speaker: string, text: string): WorldEvent => ({ type: "bark", speaker, text });
 
+/** What each of the three below sets people talking about, said once. */
+const NEWS = [
+  {
+    boss: "porter",
+    who: "dax",
+    line: "That walking furnace of yours. Warmth like that could heat half the sheds, if we share the pipe.",
+  },
+  {
+    boss: "bellwether",
+    who: "vera",
+    line: "Somebody's been routing freight down there for years. So whose is it? Asking for a ledger.",
+  },
+  {
+    boss: "receiver",
+    who: "pell",
+    line: "Your recording. Before anyone replays it, we find who it was for. That's the rule here.",
+  },
+] as const;
+
 /** The scene that's ready, if any: the first not yet settled whose hearts are reached. */
 function dueScene(town: TownState, id: PersonId): 0 | 1 | null {
   const spec = personSpec(id);
@@ -57,6 +76,11 @@ export function talk(world: World, id: PersonId): WorldEvent[] {
   if (town.talked[id] !== day) {
     town.talked = { ...town.talked, [id]: day };
     addTrust(town, id, 20);
+  }
+  const news = NEWS.find((n) => n.who === id && world.dive.journal.bosses[n.boss]);
+  if (news && !town.choices[`told.${news.boss}`]) {
+    town.choices = { ...town.choices, [`told.${news.boss}`]: "yes" };
+    return [bark(spec.name, news.line)];
   }
   const due = dueScene(town, id);
   // An unfinished conversation picks up where it left off.

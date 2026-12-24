@@ -336,3 +336,28 @@ describe("the warden crab", () => {
     expect(events.map((e) => e.type)).not.toContain("creature_warning");
   });
 });
+
+describe("difficulty", () => {
+  it("lets a breach in more slowly in harbor than in blackwater", () => {
+    const water = (level: "harbor" | "blackwater") => {
+      const world = createWorld();
+      applyCommand(world, { kind: "assist", level });
+      openBreach(world, "seam.works");
+      run(world, 20);
+      return world.station.ledger.waterSea;
+    };
+    expect(water("harbor")).toBeLessThan(water("blackwater"));
+  });
+
+  it("keeps your salvage through a harbor rescue", () => {
+    const world = createWorld();
+    applyCommand(world, { kind: "assist", level: "harbor" });
+    stand(world, 66, 36);
+    applyCommand(world, { kind: "dive" });
+    give(world, "I001");
+    world.dive.diver!.haul = [{ item: "I001", count: 1 }];
+    applyCommand(world, { kind: "rescue" });
+    expect(countItem(world.inventory, "I001", "pack")).toBe(1);
+    expect(world.dive.caches).toHaveLength(0);
+  });
+});

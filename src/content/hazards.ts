@@ -105,3 +105,17 @@ export const RIVAL = {
   regions: [1, 2],
   gift: "I445",
 } as const;
+
+/** Harbor, Watch and Blackwater. Stories, crafting and discoveries are the same in all three. */
+export const ASSIST = {
+  harbor: { breach: 6, storm: 0.25, rescueMinutes: 60, keepHaul: true, bite: 0.5 },
+  watch: { breach: BREACH_RATE, storm: 0.4, rescueMinutes: 60, keepHaul: false, bite: 1 },
+  blackwater: { breach: 14, storm: 0.55, rescueMinutes: 120, keepHaul: false, bite: 1.25 },
+} as const;
+
+export type Assist = keyof typeof ASSIST;
+export const ASSIST_NAMES: Record<Assist, string> = {
+  harbor: "Harbor",
+  watch: "Watch",
+  blackwater: "Blackwater",
+};

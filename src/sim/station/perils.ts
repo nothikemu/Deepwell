@@ -61,12 +61,12 @@ export function swamp(state: StationState, events: { push(e: PerilEvent): void }
 }
 
 /** Sea water through open seams, and the last puddles drying. */
-export function flood(state: StationState): void {
+export function flood(state: StationState, rate: number = BREACH_RATE): void {
   for (const breach of state.breaches) {
     const room = roomAt(breach.x, breach.y);
     const i = at(breach.x, breach.y);
     if (room < 0 || roomWater(state, room) >= FLOOD_CEILING) continue;
-    const marks = Math.min(BREACH_RATE, WATER_CAPACITY - state.water[i]!);
+    const marks = Math.min(rate, WATER_CAPACITY - state.water[i]!);
     state.water[i]! += marks;
     state.ledger.waterSea += marks;
   }

@@ -46,6 +46,8 @@ const MARKER_HEIGHT: Record<FixtureKind, number> = {
   ledger: 2.4,
   festival: 2.8,
   person: 2.5,
+  decor: 2,
+  raft: 2.6,
   breach: 1.8,
   bail: 1.2,
   cat: 1.3,

@@ -32,6 +32,8 @@ import type { Mark, Overlay, Trace } from "./marks";
 import type { CrewState } from "../sim/crew/state";
 import { CrewScene } from "./scene/crew";
 import { Perils } from "./scene/perils";
+import { Yours } from "./scene/yours";
+import type { World } from "../sim/world";
 import { TownScene, type TownFrame } from "./town/TownScene";
 import type { HazardState } from "../sim/hazard/state";
 import { Machines } from "./scene/machines";
@@ -72,6 +74,7 @@ export interface ViewFrame {
   showGrid: boolean;
   crew: CrewState;
   hazards: HazardState;
+  world: World;
   /** Set in Port Remnant: the town is drawn instead of the rig. */
   town: Omit<TownFrame, "daylight" | "time" | "dt" | "reducedMotion" | "focus"> | null;
   /** Set on the crossing: how far the town boat is from the landing. */
@@ -169,6 +172,7 @@ export class GameView {
   private readonly machines: Machines;
   private readonly crew: CrewScene;
   private readonly perils: Perils;
+  private readonly yours: Yours;
   private gloom = 0;
   private targets: readonly FixtureSpec[] = DECK.fixtures;
   private readonly envMap: THREE.Texture;
@@ -211,12 +215,14 @@ export class GameView {
     this.machines = new Machines(this.mats);
     this.crew = new CrewScene(this.mats);
     this.perils = new Perils(this.mats);
+    this.yours = new Yours(this.mats);
 
     this.scene.add(
       this.station.root,
       this.machines.root,
       this.crew.root,
       this.perils.root,
+      this.yours.root,
       this.watchkeeper.root,
       this.lights.group,
       this.lampCone.group,
@@ -467,6 +473,7 @@ export class GameView {
       time,
       reducedMotion: frame.reducedMotion,
     });
+    this.yours.update(frame.world, light.windowGlow, sway);
     this.station.update({
       motion,
       focus: frame.targets.find((t) => t.id === frame.focusId) ?? null,

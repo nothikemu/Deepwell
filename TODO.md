@@ -2,9 +2,10 @@
 
 ## Waiting on the owner
 
-- [ ] Play M1 to M6 on real hardware with a keyboard and a physical controller; note frame rate
+- [ ] Play M1 to M7 on real hardware with a keyboard and a physical controller; note frame rate
       from the F3 view, whether the sounds play, how diving feels, whether the crew read as people,
-      whether trouble feels fair and whether the town is worth the trip.
+      whether trouble feels fair, whether the town is worth the trip and whether the three big
+      encounters read.
 - [ ] Decide whether the full brief belongs in this public repository (as `docs/BRIEF.md`) or
       the repository becomes private.
 - [ ] Check the title before public use ("RigBottom" listing unverified).
@@ -65,11 +66,28 @@
 - Town people use one greeting and two idle lines each.
 - Signal paddle and skiff deferred; the boat is the only crossing.
 
+## Known limits (M7)
+
+- One volume control, not the six buses; audio stays placeholder cues.
+- No build ghost in the world: decks are chosen from a list, the scaffold appears once queued.
+- No hold-to-toggle option; colour vision is a preview filter, not alternative art.
+- Saves are tested against memory and the browser's IndexedDB, not against a real full disk or a
+  desktop filesystem.
+- Encounters are short patterns; the warden crab and the three share simple movement.
+
 ## Deferred by the brief
 
-- M7: saves and full settings, bosses. M8: polish, packaging.
+- M8: polish, packaging.
 
 ## Verification evidence (2026-12-24, cloud container, Ubuntu 24.04, Chromium, SwiftShader)
+
+M7:
+
+- `npm run check`: typecheck, lint, format, unit and replay tests, production build.
+- `npm run test:browser`: 21 tests, adding save, load, export, autosave carry-on and settings.
+- The M7 gate tests: seven half-done states round trip and stay in step for 600 ticks; cut writes,
+  no space, future schema, stale writer, bad files and a frozen version 1; invalid placement, a
+  wet bank moved; a project finished and one declined across seasons; all three encounters.
 
 M6:
 

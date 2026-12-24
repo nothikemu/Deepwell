@@ -75,6 +75,19 @@ commit and push after each; report what each leaves out instead of calling its c
 | Socket key, net wand and signal paddle have items but no recipes yet                        | No recipe ships without a working tool                                | Craftable placeholders           | They return with wear (M5), brood tanks (M4) and the town skiff (M6)                    |
 | Under water the build, inspect and overlay keys mean anchor, sounding and chart             | No new keys to learn beyond M                                         | Separate dive bindings           | The hint line changes below the surface                                                 |
 
+### 2026-12-24: Milestone 7 choices
+
+| Choice                                                                                                                         | Why                                       | Alternative rejected     | Consequence                                             |
+| ------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------- | ------------------------ | ------------------------------------------------------- |
+| A save is the whole world as JSON, minus floors and walls, which are rebuilt                                                   | §11: nothing a player notices may be lost | Field by field lists     | New state is saved without extra code                   |
+| Envelope with schema 2, FNV-1a integrity, revision, one-transaction IndexedDB write keeping the previous copy, read-back check | §11 promises                              | localStorage blobs       | A cut write or full disk keeps the old save             |
+| Loading rebuilds the game around the save                                                                                      | No renderer cache can be stale            | In-place swap            | A load takes a moment                                   |
+| Autosave at dawn, arrivals, surfacing, rescues, finished projects, every five minutes of play and on leaving the tab           | Stable transitions                        | Save on close only       | Start-up carries on from the autosave                   |
+| The only older save format is a synthetic version 1 fixture                                                                    | Nothing was released before M7            | Claiming real migrations | The path is proven on a fixture, not on a player's file |
+| Deck grows only on the open levels, 3 cells a piece; spans reach 6 past support, frames further                                | Rooms are sealed hull                     | Free-form building       | Simple, readable support rule                           |
+| Three difficulty levels change breach rate, squall odds, rescue cost and creature bites only                                   | §02 keeps stories and discoveries equal   | Scaling everything       | Harbor keeps your salvage on a rescue                   |
+| Encounters are opt-in chambers off the lane; reaching the cache goes round them; none can be killed                            | §05 quiet route                           | Boss fights              | Outcomes set town talk                                  |
+
 ### 2026-12-24: Milestone 6 choices
 
 | Choice                                                                                                 | Why                                        | Alternative rejected  | Consequence                             |
@@ -268,6 +281,29 @@ their own hours; the map (M ashore, or the sign) says where each one is or will 
 
 Each festival joined adds a coloured light to the gold row on the horizon, seen from the rig.
 
+## Long game (authored in `src/content/projects.ts`, `expansion.ts`, `src/sim/dive/boss.ts`)
+
+| Ambition               | Proof before materials               | When done                                           |
+| ---------------------- | ------------------------------------ | --------------------------------------------------- |
+| Public refuge          | Favours done ashore                  | Awning and guest bunks; a guest and 3 chits a night |
+| Survey observatory     | Four species, then three fields      | Brass dome; squalls seen a day sooner               |
+| Floating neighbourhood | A festival, then six hearts of trust | Rafts alongside; a seed market at the landing       |
+
+Projects can be declined and taken up later, or closed and reopened without loss. Five measures
+(quiet days, verified depth, things known, favours and hearts, guest nights) each earn one keepsake
+once; they are never summed.
+
+| Encounter     | Where              | Ways through                                                                   |
+| ------------- | ------------------ | ------------------------------------------------------------------------------ |
+| Ash Porter    | The Kiln Yards     | Turn its shell while it cools, wait dark and distant, or go round to its cache |
+| Bellwether    | Counterweight City | Set both delivery flags, throw the outer switch, or go round                   |
+| Long Receiver | The Unlit Exchange | Three pulses from cover, then answer, record or leave; or go round             |
+
+## Saves
+
+Slots: an autosave and three manual. Each keeps the previous copy. Export is the envelope as a
+file; import needs an empty slot and a clean open. A newer schema is refused and left untouched.
+
 ## Movement and input rules
 
 Walk 92, climb 64, ground accel 780, braking 950, gravity 680, terminal 230, hop 140 px/s. Hitbox
@@ -344,6 +380,21 @@ clear a cell or pass a hatch.
 | Return to a changed cave, recover a marked bundle, surface with something that changes a rig decision           | Tests: bundle recovery; sea iron fired in the kiln; tide wheel        |
 | Pressure warning readable without sound                                                                         | Text and caption                                                      |
 | No hostile pursuit or bosses                                                                                    | None                                                                  |
+
+## Milestone 7 gate
+
+| Requirement (§05)                                                               | State                                                                                                                  |
+| ------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| Structural expansion, module relocation                                         | Deck spans and frames; moving bank, dynamo and fans                                                                    |
+| Enduring projects, opt-in bosses, milestone rewards                             | Done                                                                                                                   |
+| Salvage alternatives                                                            | Rewards are keepsakes; parts also come from crab, rival, town and rafts                                                |
+| Complete settings, rebindable actions                                           | Text, motion, captions, sound and volume, contrast, colour preview, dead zone, left hand, difficulty, keys and buttons |
+| Named save slots, migration, recovery, export                                   | Done                                                                                                                   |
+| Invalid placement, wet room moved under load                                    | Tests                                                                                                                  |
+| Interrupted saves, no space, future schema, stale slot, rejected import         | Tests                                                                                                                  |
+| Settings reset without world loss                                               | Browser test                                                                                                           |
+| Finish one project, refuse another, beat or bypass an encounter, another season | Tests                                                                                                                  |
+| Name and keepsakes survive save, export, import and rescue                      | Tests                                                                                                                  |
 
 ## Milestone 6 gate
 

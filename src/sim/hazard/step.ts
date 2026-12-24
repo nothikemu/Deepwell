@@ -2,7 +2,7 @@
  * Each calendar minute: weather moving through, the rival boat, stories closing, emergency jobs for
  * anyone free, and the director deciding whether tomorrow brings anything.
  */
-import { CONDITION, RIVAL, SEAMS, STORM } from "../../content/hazards";
+import { ASSIST, CONDITION, RIVAL, SEAMS, STORM } from "../../content/hazards";
 import { DECK } from "../../content/deck";
 import { DOORS } from "../../content/station";
 import { hashCell } from "../../core/random";
@@ -16,6 +16,7 @@ import { workerOf, type World } from "../world";
 import { alarm, openBreach, scheduleStorm, sendRival, surge, type HazardEvent } from "./events";
 import { cause, decide, recover, warn } from "./log";
 import type { StormDamage } from "./state";
+import { serviceOpen } from "../projects";
 
 const DUSK = 18 * 60;
 const MORNING = 9 * 60;
@@ -191,12 +192,16 @@ function direct(world: World, clock: Clock, events: HazardEvent[]): void {
   const quiet = clock.now < h.quietUntil || Object.keys(h.open).some((k) => !k.startsWith("wear"));
   if (clock.minute === DUSK && h.stormPlanned !== clock.day) {
     h.stormPlanned = clock.day;
-    const tomorrow = clock.day + 1;
+    // The observatory sees weather a day further out.
+    const ahead = serviceOpen(world, "observatory") ? 2 : 1;
+    const tomorrow = clock.day + ahead;
     if (!quiet && !h.storm && tomorrow >= 3 && tomorrow - h.lastStorm >= 3) {
-      if (hashCell(world.seed, tomorrow, 1, 31) < 0.4) {
+      if (hashCell(world.seed, tomorrow, 1, 31) < ASSIST[world.assist].storm) {
         const start = 12 * 60 + Math.floor(hashCell(world.seed, tomorrow, 2, 31) * 240);
         const damage = DAMAGE[Math.floor(hashCell(world.seed, tomorrow, 3, 31) * DAMAGE.length)]!;
-        events.push(...scheduleStorm(world, { inMinutes: 1440 - clock.minute + start, damage }));
+        events.push(
+          ...scheduleStorm(world, { inMinutes: 1440 * ahead - clock.minute + start, damage }),
+        );
       }
     }
   }

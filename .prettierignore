@@ -4,3 +4,4 @@ package-lock.json
 test-results
 playwright-report
 public/assets
+tests/unit/save/fixtures

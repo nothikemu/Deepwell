@@ -36,6 +36,15 @@ import {
   type Terrain,
 } from "./terrain";
 import { newCrab, stepCrab, type Crab } from "./creature";
+import {
+  newBoss,
+  REWARDS,
+  stepBoss,
+  WINDOWS_NEEDED,
+  type BossId,
+  type BossState,
+  type Resolution,
+} from "./boss";
 import { useTool } from "./tools";
 
 export interface Stock {
@@ -51,6 +60,8 @@ export interface Cache {
 }
 
 export interface Journal {
+  /** How each big encounter ended. */
+  bosses: Partial<Record<BossId, Resolution>>;
   fish: ItemId[];
   traces: ItemId[];
   landmarks: string[];
@@ -103,6 +114,7 @@ export interface DiveState {
   nextCache: number;
   dives: number;
   toolUse: Partial<Record<ItemId, number>>;
+  bosses: Partial<Record<BossId, BossState>>;
   crab: Crab | null;
   hoardTaken: boolean;
   /** The rival crew's diver, when they're working this water. */
@@ -142,6 +154,12 @@ export type DiveEvent =
   | { type: "snagged" }
   | { type: "released" }
   | { type: "scalded" }
+  | { type: "boss_telegraph"; boss: BossId }
+  | { type: "boss_hit"; boss: BossId }
+  | { type: "boss_window"; count: number }
+  | { type: "boss_ready" }
+  | { type: "boss_flag"; set: number }
+  | { type: "boss_resolved"; boss: BossId; how: Resolution }
   | { type: "creature_warning" }
   | { type: "creature_hit" }
   | { type: "bait_dropped" }
@@ -168,11 +186,12 @@ export const createDiveState = (seed: number): DiveState => ({
   edits: { dug: {}, switches: {} },
   discovered: {},
   caches: [],
-  journal: { fish: [], traces: [], landmarks: [], regions: [], deepest: 0 },
+  journal: { bosses: {}, fish: [], traces: [], landmarks: [], regions: [], deepest: 0 },
   diver: null,
   nextCache: 1,
   dives: 0,
   toolUse: {},
+  bosses: {},
   crab: null,
   hoardTaken: false,
   visitor: null,
@@ -237,6 +256,12 @@ export function startDive(dive: DiveState, inventory: InventoryState): Diver {
   const gear = gearOf(inventory);
   dive.dives += 1;
   dive.crab = newCrab(terrainFor(dive.seed).layout.nest);
+  dive.bosses = Object.fromEntries(
+    terrainFor(dive.seed).layout.arenas.map((a) => [
+      a.boss,
+      newBoss(a, dive.journal.bosses[a.boss] !== undefined),
+    ]),
+  );
   dive.diver = {
     x: cellCentre(0),
     y: pxToSub(14),
@@ -685,6 +710,9 @@ export type DiveFocus =
   | { kind: "fish"; item: ItemId }
   | { kind: "net"; item: ItemId; x: number; y: number }
   | { kind: "bait"; item: ItemId }
+  | { kind: "redirect" }
+  | { kind: "flag"; index: number }
+  | { kind: "listen" }
   | { kind: "hoard" }
   | { kind: "rival" };
 
@@ -702,6 +730,8 @@ export function diveFocus(dive: DiveState, inventory: InventoryState): DiveFocus
   const gear = gearOf(inventory);
   const [cx, cy] = centreCell(d);
   if (d.snagged) return { kind: "release" };
+  const big = bossFocus(dive, terrain, d);
+  if (big) return big;
   if (cy <= 1 && Math.abs(cx) <= 3) return { kind: "surface" };
   if (dive.visitor && !dive.visitor.met && adjacent(d, dive.visitor.x, dive.visitor.y, REACH * 2))
     return { kind: "rival" };
@@ -742,6 +772,47 @@ export function diveFocus(dive: DiveState, inventory: InventoryState): DiveFocus
     if (!dive.journal.fish.includes(school.item)) return { kind: "fish", item: school.item };
   }
   return null;
+}
+
+/** What the nearest of the three will let you do. */
+function bossFocus(dive: DiveState, terrain: Terrain, d: Diver): DiveFocus | null {
+  for (const a of terrain.layout.arenas) {
+    const boss = dive.bosses[a.boss];
+    if (!boss || boss.mood === "done") continue;
+    if (a.boss === "porter" && boss.mood === "cool") {
+      if (Math.hypot(boss.x - d.x, boss.y - d.y) <= 2.5 * TILE_SUB) return { kind: "redirect" };
+    }
+    if (a.boss === "bellwether") {
+      const i = a.switches.findIndex((s, k) => adjacent(d, s.x, s.y) && !(k < 2 && boss.flags[k]));
+      if (i >= 0) return { kind: "flag", index: i };
+    }
+    if (a.boss === "receiver" && boss.windows >= WINDOWS_NEEDED) {
+      if (Math.hypot(boss.x - d.x, boss.y - d.y) <= 8 * TILE_SUB) return { kind: "listen" };
+    }
+  }
+  return null;
+}
+
+/** Close an encounter and hand over what it was keeping. */
+export function resolveBoss(
+  dive: DiveState,
+  inventory: InventoryState,
+  id: BossId,
+  how: Resolution,
+  events: DiveEvent[],
+): InventoryState {
+  const boss = dive.bosses[id];
+  const arena = terrainFor(dive.seed).layout.arenas.find((a) => a.boss === id)!;
+  if (dive.journal.bosses[id] || !dive.diver) return inventory;
+  dive.journal = { ...dive.journal, bosses: { ...dive.journal.bosses, [id]: how } };
+  if (boss) boss.mood = "done";
+  events.push({ type: "boss_resolved", boss: id, how });
+  let held = inventory;
+  const at: [number, number] = [arena.cache.x, arena.cache.y];
+  for (const [item, count] of REWARDS[id]) {
+    for (let i = 0; i < count; i += 1) held = gather(dive, dive.diver, held, item, at, events);
+  }
+  return held;
 }
 
 const HOARD: readonly Stock[] = [
@@ -824,6 +895,30 @@ function interact(
       const at: [number, number] = [focus.x, focus.y];
       return { inventory: gather(dive, d, inventory, focus.item, at, events), surfaced: false };
     }
+    case "redirect":
+      return {
+        inventory: resolveBoss(dive, inventory, "porter", "redirected", events),
+        surfaced: false,
+      };
+    case "flag": {
+      const boss = dive.bosses.bellwether!;
+      if (focus.index === 2) {
+        return {
+          inventory: resolveBoss(dive, inventory, "bellwether", "disabled", events),
+          surfaced: false,
+        };
+      }
+      boss.flags[focus.index] = true;
+      events.push({ type: "boss_flag", set: boss.flags.filter(Boolean).length });
+      if (!boss.flags.every(Boolean)) return keep;
+      return {
+        inventory: resolveBoss(dive, inventory, "bellwether", "rerouted", events),
+        surfaced: false,
+      };
+    }
+    case "listen":
+      events.push({ type: "boss_ready" });
+      return keep;
     case "bait": {
       const next = takeItems(inventory, [[focus.item, 1]], ["pack"]);
       if (!next) return keep;
@@ -927,11 +1022,64 @@ function sound(dive: DiveState, inventory: InventoryState, tick: number, events:
   events.push({ type: "sounded", count: cells.length });
 }
 
+/** Rock in the way of a straight line between two points. */
+function screened(
+  dive: DiveState,
+  terrain: Terrain,
+  a: { x: number; y: number },
+  b: { x: number; y: number },
+) {
+  const steps = Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / (TILE_SUB / 2));
+  for (let i = 1; i < steps; i += 1) {
+    const x = Math.floor((a.x + ((b.x - a.x) * i) / steps) / TILE_SUB);
+    const y = Math.floor((a.y + ((b.y - a.y) * i) / steps) / TILE_SUB);
+    if (cellAt(dive.edits, terrain, x, y) !== Rock.water) return true;
+  }
+  return false;
+}
+
+/** The three below: each acts only near its own chamber, and reaching the cache goes round it. */
+function encounters(
+  dive: DiveState,
+  terrain: Terrain,
+  d: Diver,
+  inventory: InventoryState,
+  env: { lit: boolean; bite?: number },
+  events: DiveEvent[],
+): InventoryState {
+  let held = inventory;
+  const [cx, cy] = centreCell(d);
+  for (const a of terrain.layout.arenas) {
+    const boss = dive.bosses[a.boss];
+    if (!boss || boss.mood === "done" || Math.abs(cx - a.x) > 14 || Math.abs(cy - a.y) > 9)
+      continue;
+    if (Math.abs(cx - a.cache.x) <= 1 && Math.abs(cy - a.cache.y) <= 1) {
+      held = resolveBoss(dive, held, a.boss, "bypassed", events);
+      continue;
+    }
+    const result = stepBoss(boss, a, {
+      diver: d,
+      lit: env.lit,
+      covered: a.boss === "receiver" && screened(dive, terrain, boss, d),
+    });
+    if (result.telegraph) events.push({ type: "boss_telegraph", boss: a.boss });
+    if (result.window !== undefined) events.push({ type: "boss_window", count: result.window });
+    if (result.hit) {
+      d.air = Math.max(0, d.air - Math.round(result.hit.air * (env.bite ?? 1)));
+      d.vx = result.hit.vx;
+      d.vy = result.hit.vy;
+      events.push({ type: "boss_hit", boss: a.boss });
+    }
+    if (result.waited) held = resolveBoss(dive, held, a.boss, "waited", events);
+  }
+  return held;
+}
+
 /** The warden crab's turn: a warning first, and a bite that takes air, not life. */
 function animal(
   dive: DiveState,
   d: Diver,
-  env: { slack: boolean; lit: boolean },
+  env: { slack: boolean; lit: boolean; bite?: number },
   tick: number,
   events: DiveEvent[],
 ) {
@@ -940,7 +1088,7 @@ function animal(
   const signal = stepCrab(crab, d, env, tick);
   if (signal === "warning") events.push({ type: "creature_warning" });
   if (signal === "hit") {
-    d.air = Math.max(0, d.air - 300);
+    d.air = Math.max(0, d.air - Math.round(300 * (env.bite ?? 1)));
     const away = Math.sign(d.x - crab.x) || 1;
     d.vx = away * pxPerSecondToSubPerTick(120);
     d.vy = -pxPerSecondToSubPerTick(40);
@@ -953,7 +1101,7 @@ export function stepDive(
   inventory: InventoryState,
   input: DiveInput,
   tick: number,
-  env: { slack: boolean; lit: boolean } = { slack: false, lit: false },
+  env: { slack: boolean; lit: boolean; bite?: number } = { slack: false, lit: false },
 ): DiveStep {
   const d = dive.diver!;
   const terrain = terrainFor(dive.seed);
@@ -975,6 +1123,7 @@ export function stepDive(
   vents(dive, terrain, d, tick, events);
   snag(terrain, d, events);
   animal(dive, d, env, tick, events);
+  held = encounters(dive, terrain, d, held, env, events);
   if (d.silt > 0) d.silt = Math.max(0, d.silt - (Math.abs(d.vx) + Math.abs(d.vy) === 0 ? 3 : 1));
   if (tick % BREATH_TICKS === 0) breathe(dive, terrain, d, gear, held, tick, events);
 

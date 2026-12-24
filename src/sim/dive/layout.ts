@@ -5,6 +5,7 @@
 import { REGIONS, Rock, SEA_DEPTH, tracesOf, fishOf } from "../../content/sea";
 import type { ItemId } from "../../content/items";
 import { hashCell } from "../../core/random";
+import type { Arena, BossId } from "./boss";
 
 export interface Rect {
   x0: number;
@@ -78,6 +79,8 @@ export interface SeaLayout {
   traces: (Point & { item: ItemId })[];
   schools: (Point & { item: ItemId })[];
   landmarks: (Point & { name: string })[];
+  /** Where the three big things live. */
+  arenas: Arena[];
   /** The warden crab's patch, and what it sits beside. */
   nest: { x: number; y: number };
   hoard: { x: number; y: number };
@@ -105,6 +108,7 @@ export function buildLayout(seed: number): SeaLayout {
     traces: [],
     schools: [],
     landmarks: [],
+    arenas: [],
     nest: { x: 0, y: 0 },
     hoard: { x: 0, y: 0 },
     marks: [],
@@ -120,7 +124,51 @@ export function buildLayout(seed: number): SeaLayout {
     build(layout, r, mx, my);
   });
   layout.route.push([0, SEA_DEPTH - 8]);
+  for (const [region, boss] of [
+    [5, "porter"],
+    [8, "bellwether"],
+    [9, "receiver"],
+  ] as const) {
+    arena(layout, region, boss);
+  }
   return layout;
+}
+
+/** A chamber off the lane, on the side the route doesn't pass, joined by a short tunnel. */
+function arena(l: SeaLayout, r: number, boss: BossId): void {
+  const [mx, my] = l.route[2 + r * 2]!;
+  const before = l.route[1 + r * 2]![0];
+  const after = l.route[3 + r * 2]![0];
+  const side = (before + after) / 2 > mx ? -1 : 1;
+  const x = mx + side * 22;
+  const y = my;
+  const carve = (x0: number, y0: number, x1: number, y1: number) =>
+    l.carves.push(rect(x0, y0, x1, y1));
+  const pillar = boss === "receiver" ? 4 : 0;
+  if (pillar) {
+    // Two stubs of masonry to shelter behind.
+    carve(x - 7, y - 6, x - 5, y + 4);
+    carve(x - 3, y - 6, x + 3, y + 4);
+    carve(x + 5, y - 6, x + 7, y + 4);
+    for (const dx of [-pillar, pillar]) {
+      carve(x + dx, y - 6, x + dx, y - 3);
+      carve(x + dx, y + 3, x + dx, y + 4);
+      l.fills.push({ ...rect(x + dx, y - 2, x + dx, y + 2), rock: Rock.masonry });
+    }
+  } else carve(x - 7, y - 6, x + 7, y + 4);
+  carve(Math.min(mx, x - side * 7), y, Math.max(mx, x - side * 7), y + 1);
+  l.arenas.push({
+    boss,
+    x,
+    y,
+    cache: { x: x + side * 6, y: y + 3 },
+    switches: [
+      { x: x - 6, y: y + 2 },
+      { x: x + 6, y: y + 2 },
+      { x, y: y - 5 },
+    ],
+    cover: { x: x - 5, y },
+  });
 }
 
 function build(l: SeaLayout, r: number, mx: number, my: number): void {

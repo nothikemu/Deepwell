@@ -138,6 +138,16 @@ export interface Tide extends Base {
 export type Device = Bank | Dynamo | Fan | Lamp | Gauge | Tank | Fixed | Vent | Bench | Tide;
 export type CraftStation = "press" | "bench" | "kiln" | "precision";
 
+export interface DeckModule {
+  id: number;
+  kind: "span" | "frame";
+  row: number;
+  /** Leftmost cell. */
+  column: number;
+  length: number;
+  built: boolean;
+}
+
 export interface Breach {
   /** The seam that gave. */
   id: string;
@@ -173,6 +183,8 @@ export type Order = {
   | { kind: "patch"; breach: string; item: ItemId }
   | { kind: "bail" }
   | { kind: "service"; device: string; item: ItemId }
+  | { kind: "deck"; module: number; item: ItemId }
+  | { kind: "move"; device: string; to: { x: number; y: number } }
   | { kind: "dismantle" | "rotate"; segment: number | null; device: string | null }
 );
 
@@ -231,6 +243,8 @@ export interface StationState {
   orders: Order[];
   breaches: Breach[];
   fires: Fire[];
+  /** Deck spans added to the open decks. */
+  modules: DeckModule[];
   /** Wear on running machines; a machine not listed is as new. */
   condition: Record<string, number>;
   /** Doors wedged shut against trouble. */
@@ -409,6 +423,7 @@ export function createStation(deckCells: number): StationState {
     orders: [],
     breaches: [],
     fires: [],
+    modules: [],
     condition: {},
     sealed: {},
     disabled: [],

@@ -82,6 +82,8 @@ export interface StepContext {
   seed?: number;
   /** A squall is blowing outside. */
   storm?: boolean;
+  /** Sea water a breach lets in each step. */
+  breach?: number;
 }
 
 export type StationEvent = { type: "power_changed"; device: string; on: boolean } | PerilEvent;
@@ -397,7 +399,7 @@ export function leakCell(s: { x: number; y: number }): [number, number] | null {
   return roomAt(s.x, s.y - 1) >= 0 ? [s.x, s.y - 1] : null;
 }
 
-function water(state: StationState, width: number): void {
+function water(state: StationState, width: number, rate?: number): void {
   const height = state.water.length / width;
   const tanks = devicesOf(state, "tank");
   const fixed = state.devices.filter((d) => d.kind === "grate" || d.kind === "outfall");
@@ -480,7 +482,7 @@ function water(state: StationState, width: number): void {
   for (const sink of drainSinks) state.ledger.waterOverboard += sink.taken;
   for (const leak of leaks) state.water[leak.i]! += leak.sink.taken;
 
-  flood(state);
+  flood(state, rate);
   waterStep(state.water, waterNeighbours(state, width, height), state.step);
 
   // Water takes room that air would have had.
@@ -654,7 +656,7 @@ export function environmentStep(
   automate(state);
   swamp(state, events);
   power(state, ctx, events);
-  water(state, width);
+  water(state, width, ctx.breach);
   gas(state, ctx);
   reactions(state, ctx);
   burn(state, ctx.seed ?? 0, events);
