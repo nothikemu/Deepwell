@@ -24,8 +24,8 @@ export function speak(
 ): boolean {
   const crew = world.crew;
   const tick = world.tick;
-  // Nobody talks to a watchkeeper who is under water.
-  if (world.place === "sea" && context !== "diverOut") return false;
+  // Nobody talks to a watchkeeper who is under water, ashore or out on the boat.
+  if (world.place !== "rig" && context !== "diverOut") return false;
   if (!direct && (tick - r.saidTick < OWN_GAP || tick - crew.spokeTick < ANY_GAP)) return false;
   const index = RESIDENTS.findIndex((s) => s.id === r.id);
   const lines = RESIDENTS[index]!.lines[context];

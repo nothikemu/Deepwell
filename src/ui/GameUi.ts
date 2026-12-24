@@ -24,7 +24,7 @@ import { reachable } from "../sim/interaction/interaction";
 import { alerts, roomReadout } from "../sim/station/inspect";
 import { BANK_CAPACITY, devicesOf } from "../sim/station/state";
 import { activeWork, reserved, type CraftStation } from "../sim/station/work";
-import { DIVE_GATE, ENV_TICKS, IDLE_INPUT, workerOf, worldTargets } from "../sim/world";
+import { DIVE_GATE, ENV_TICKS, gridOf, IDLE_INPUT, workerOf, worldTargets } from "../sim/world";
 import { subToPx } from "../core/units";
 import { LOGICAL_HEIGHT, LOGICAL_WIDTH } from "../view/viewport";
 import { OVERLAYS, type Mark, type Overlay, type Trace } from "../view/marks";
@@ -43,6 +43,22 @@ import {
   type Tool,
 } from "./planning";
 import { forecast, hazardAlerts } from "./hazardPanels";
+import {
+  calendarName,
+  hhmm,
+  renderFestival,
+  renderHeld,
+  renderLedger,
+  renderMap,
+  renderPerson,
+  renderRequests,
+  renderScene,
+  renderShed,
+  renderTravel,
+} from "./townPanels";
+import { personSpec, type PersonId } from "../content/town";
+import { festivalOn } from "../sim/town/festivals";
+import { stampOf } from "../sim/town/shop";
 import { diveReadout, readout, renderChart, renderPlanner } from "./divePanels";
 import {
   PRIORITY_NAMES,
@@ -76,6 +92,15 @@ type Panel =
   | { kind: "planner" }
   | { kind: "chart" }
   | { kind: "resident"; id: ResidentId }
+  | { kind: "travel" }
+  | { kind: "held" }
+  | { kind: "person"; id: PersonId }
+  | { kind: "scene" }
+  | { kind: "requests" }
+  | { kind: "ledger" }
+  | { kind: "map" }
+  | { kind: "festival" }
+  | { kind: "shed" }
   | { kind: "crew" }
   | { kind: "beds"; bed: number }
   | { kind: "tank" }
@@ -281,6 +306,10 @@ export class GameUi implements PanelKit {
     return this.session.world.inventory;
   }
 
+  private get inTown(): boolean {
+    return this.session.world.place === "town";
+  }
+
   addRow(ids: string[]): void {
     this.rows.push(ids);
   }
@@ -364,8 +393,21 @@ export class GameUi implements PanelKit {
       if (event.type === "tank_opened") this.openView({ kind: "tank" });
       if (event.type === "counter_opened") this.openView({ kind: "counter" });
       if (event.type === "log_opened") this.openCrew();
-      // A rescue or a surfacing ends whatever was open below.
-      if ((event.type === "rescued" || event.type === "surfaced") && this.isOpen) this.close();
+      if (event.type === "travel_opened") this.openView({ kind: "travel" });
+      if (event.type === "map_opened") this.openView({ kind: "map" });
+      if (event.type === "shed_opened") this.openView({ kind: "shed" });
+      if (event.type === "requests_opened") this.openView({ kind: "requests" });
+      if (event.type === "ledger_opened") this.openView({ kind: "ledger" });
+      if (event.type === "festival_opened") this.openView({ kind: "festival" });
+      if (event.type === "person_opened") this.openView({ kind: "person", id: event.who });
+      if (event.type === "scene_opened") this.openView({ kind: "scene" });
+      if (event.type === "voyage_held") this.openView({ kind: "held" });
+      // A rescue, a surfacing or an arrival ends whatever was open.
+      if (
+        (event.type === "rescued" || event.type === "surfaced" || event.type === "arrived") &&
+        this.isOpen
+      )
+        this.close();
     }
     if (this.panel.kind === "items" || this.panel.kind === "inspect") this.render();
     this.hudKey = "";
@@ -511,7 +553,7 @@ export class GameUi implements PanelKit {
   private inReach(id: string): boolean {
     const world = this.session.world;
     const target = worldTargets(world).find((t) => t.id === id);
-    return target !== undefined && reachable(target, world.grid, world.motion);
+    return target !== undefined && reachable(target, gridOf(world), world.motion);
   }
 
   openItems(container: ContainerId | null): void {
@@ -549,8 +591,84 @@ export class GameUi implements PanelKit {
     this.openView({ kind: "crew" });
   }
 
+  /** Buttons on the boat, stall, board and scene panels. */
+  private townAction(action: string): void {
+    const [verb, a] = action.split(":") as [string, string | undefined];
+    const world = this.session.world;
+    const stamp = stampOf(world);
+    switch (verb) {
+      case "watch": {
+        const resident = a === "none" ? null : (a as ResidentId);
+        this.dispatch({ kind: "watch", resident });
+        return;
+      }
+      case "sail":
+        if (this.dispatch({ kind: "sail" })) this.close();
+        return;
+      case "muster": {
+        const on = !world.crew.muster;
+        if (this.dispatch({ kind: "muster", on })) {
+          this.say(on ? "Muster sounded over the radio." : "All clear sent.");
+        }
+        return;
+      }
+      case "voyage":
+        if (this.dispatch({ kind: "voyage", choice: a as "carry" | "back" })) this.close();
+        return;
+      case "shed":
+        if (this.dispatch({ kind: "shed" })) this.close();
+        return;
+      case "buy":
+        if (this.panel.kind !== "person") return;
+        this.dispatch({ kind: "buy", person: this.panel.id, item: a as Item, stamp });
+        return;
+      case "sell":
+        this.dispatch({ kind: "sell", item: a as Item, count: 1, stamp });
+        return;
+      case "gift":
+        if (this.panel.kind !== "person") return;
+        this.dispatch({ kind: "gift", person: this.panel.id, item: a as Item });
+        return;
+      case "next":
+        this.dispatch({ kind: "sceneNext" });
+        return;
+      case "choose":
+        if (this.dispatch({ kind: "sceneChoose", option: a! })) this.close();
+        return;
+      case "accept":
+      case "deliver":
+      case "abandon":
+        this.dispatch({ kind: verb, request: a! });
+        return;
+      case "festival":
+        this.dispatch({ kind: "festival" });
+        return;
+      default:
+        return;
+    }
+  }
+
   private openView(
-    panel: Extract<Panel, { kind: "resident" | "crew" | "beds" | "tank" | "counter" }>,
+    panel: Extract<
+      Panel,
+      {
+        kind:
+          | "resident"
+          | "crew"
+          | "beds"
+          | "tank"
+          | "counter"
+          | "travel"
+          | "held"
+          | "person"
+          | "scene"
+          | "requests"
+          | "ledger"
+          | "map"
+          | "festival"
+          | "shed";
+      }
+    >,
   ) {
     this.panel = panel;
     this.enter("panel");
@@ -624,6 +742,10 @@ export class GameUi implements PanelKit {
     }
   }
 
+  openMap(): void {
+    this.openView({ kind: "map" });
+  }
+
   openChart(): void {
     this.panel = { kind: "chart" };
     this.focus = "b:close";
@@ -687,7 +809,18 @@ export class GameUi implements PanelKit {
       case "beds":
       case "tank":
       case "counter":
+      case "travel":
+      case "person":
+      case "scene":
+      case "requests":
+      case "ledger":
+      case "map":
+      case "festival":
+      case "shed":
         return this.close();
+      case "held":
+        // The boat waits for an answer.
+        return;
       case "items":
         if (this.split) this.split = null;
         else if (this.held) this.held = null;
@@ -849,6 +982,8 @@ export class GameUi implements PanelKit {
     const [type, a] = id.split(":");
     if (type === "r") return this.craft(a as ItemId);
     if (type === "w") return this.crewAction(id.slice(2));
+    if (type === "t" && id.startsWith("t:") && this.panel.kind !== "build")
+      return this.townAction(id.slice(2));
     if (type === "o") return this.openInspect(id.slice(2));
     if (type === "i") return this.inspectAction(a!);
     if (type === "t" && this.panel.kind === "build") {
@@ -1343,6 +1478,33 @@ export class GameUi implements PanelKit {
       case "tank":
         renderTank(this, panel, this.session.world);
         break;
+      case "travel":
+        renderTravel(this, panel, this.session.world);
+        break;
+      case "held":
+        renderHeld(this, panel, this.session.world);
+        break;
+      case "person":
+        renderPerson(this, panel, this.session.world, this.panel.id);
+        break;
+      case "scene":
+        renderScene(this, panel, this.session.world);
+        break;
+      case "requests":
+        renderRequests(this, panel, this.session.world);
+        break;
+      case "ledger":
+        renderLedger(this, panel, this.session.world);
+        break;
+      case "map":
+        renderMap(this, panel, this.session.world);
+        break;
+      case "festival":
+        renderFestival(this, panel, this.session.world);
+        break;
+      case "shed":
+        renderShed(this, panel);
+        break;
       case "counter":
         renderCounter(this, panel, this.session.world);
         break;
@@ -1583,14 +1745,16 @@ export class GameUi implements PanelKit {
     const phase = phaseOfMinute(hud.minute);
     this.clock.replaceChildren(
       el("span", `phase ${phase}`, { dawn: "◒", day: "☀", dusk: "◓", night: "☾" }[phase]),
-      el("span", "day", `Day ${hud.day}`),
+      el("span", "day", `${calendarName(hud.day)} · day ${hud.day}`),
       el("span", "time", `${hh}:${mm}`),
     );
 
     const label = (action: Action) => bindingLabel(this.input.bindings, action, source);
-    this.hint.textContent = this.below
-      ? `${label("interact")} act · ${label("build")} anchor · ${label("inspect")} sound · ${label("chart")} chart · ${label("inventory")} pack · ${label("back")} menu`
-      : `${label("inventory")} pack · ${label("inspect")} inspect · ${label("build")} build · ${label("overlay")} overlay · ${label("chart")} chart · ${label("crew")} crew · ${label("back")} menu`;
+    this.hint.textContent = this.inTown
+      ? `${label("interact")} talk · ${label("chart")} map · ${label("inventory")} pack · ${label("back")} menu`
+      : this.below
+        ? `${label("interact")} act · ${label("build")} anchor · ${label("inspect")} sound · ${label("chart")} chart · ${label("inventory")} pack · ${label("back")} menu`
+        : `${label("inventory")} pack · ${label("inspect")} inspect · ${label("build")} build · ${label("overlay")} overlay · ${label("chart")} chart · ${label("crew")} crew · ${label("back")} menu`;
     this.quick.hidden = this.below;
 
     const cells = inventory.quick.map((ref, i) => {
@@ -1621,6 +1785,17 @@ export class GameUi implements PanelKit {
 
   /** What interacting would do, checked every frame since it changes as you move. */
   private updatePrompt(hud: HudState): void {
+    const sailing = this.voyageLine();
+    if (sailing) {
+      // The boat waits on an answer even if the panel was lost.
+      if (this.session.world.town.voyage?.held && !this.isOpen) this.openView({ kind: "held" });
+      this.prompt.hidden = this.isOpen;
+      if (this.promptKey !== sailing) {
+        this.promptKey = sailing;
+        this.prompt.replaceChildren(el("span", "", sailing));
+      }
+      return;
+    }
     const verb = this.below ? this.divePrompt() : this.promptVerb(hud);
     this.prompt.hidden = !verb || this.isOpen;
     const source = this.input.source;
@@ -1687,6 +1862,16 @@ export class GameUi implements PanelKit {
   }
 
   /** The room's air, warnings and the job in hand. These change while the figure stands still. */
+  /** Aboard the boat there is only the crossing to watch. */
+  private voyageLine(): string | null {
+    const world = this.session.world;
+    const voyage = world.town.voyage;
+    if (world.place !== "boat" || !voyage) return null;
+    const to = voyage.to === "town" ? "Port Remnant" : "Station Six";
+    const { minute } = world.calendar.snapshot();
+    return `Crossing to ${to} · ${hhmm(minute)} · ${voyage.left} min to go`;
+  }
+
   private updateStation(): void {
     const fault = this.session.fault;
     this.fault.hidden = !fault;
@@ -1695,14 +1880,17 @@ export class GameUi implements PanelKit {
     }
     const world = this.session.world;
     const worker = workerOf(world);
-    const room = roomReadout(world.station, worker.x, worker.y);
+    const room = world.place === "rig" ? roomReadout(world.station, worker.x, worker.y) : null;
     const banks = devicesOf(world.station, "bank");
     const charge = banks.length
       ? Math.round(
           (banks.reduce((sum, b) => sum + b.charge, 0) * 100) / (banks.length * BANK_CAPACITY),
         )
       : null;
-    const warnings = [...hazardAlerts(world), ...alerts(world.station)].slice(0, 3);
+    // Ashore or afloat, only the radio's news reaches you.
+    const aboard = world.place === "rig";
+    const warnings = [...hazardAlerts(world), ...(aboard ? alerts(world.station) : [])].slice(0, 3);
+    const chits = world.place === "town" ? world.town.chits : null;
     const weather = forecast(world);
     const key = [
       room?.name,
@@ -1711,6 +1899,8 @@ export class GameUi implements PanelKit {
       charge,
       this.overlayMode,
       weather,
+      chits,
+      aboard,
       warnings.map((w) => w.text).join(),
     ].join("|");
     if (key !== this.statusKey) {
@@ -1726,7 +1916,8 @@ export class GameUi implements PanelKit {
           ),
         );
       }
-      if (charge !== null)
+      if (chits !== null) readout.append(el("span", "tag", `${chits} chits`));
+      if (charge !== null && aboard)
         readout.append(el("span", charge < 10 ? "power warn" : "power", `⚡ ${charge}%`));
       if (weather) readout.append(el("span", "power warn", weather));
       if (this.overlayMode !== "off") {
@@ -1779,7 +1970,21 @@ export class GameUi implements PanelKit {
       case "chest":
         return fixture.container === "strainer" ? "Check the strainer" : "Open the spares chest";
       case "gate":
-        return fixture.id === DIVE_GATE ? "Plan a dive" : "Town gate (locked)";
+        return fixture.id === DIVE_GATE ? "Plan a dive" : "Take the boat to town";
+      case "boat":
+        return "Take the boat home";
+      case "sign":
+        return fixture.id === "lamp.pier" ? "Fit the pier lamp" : "Look at the map";
+      case "shed":
+        return "Rest in the shed";
+      case "board":
+        return "Read the requests";
+      case "ledger":
+        return "Read the public ledger";
+      case "festival":
+        return `Join ${festivalOn(world.calendar.snapshot().day)?.name ?? "the festival"}`;
+      case "person":
+        return `Talk with ${personSpec(fixture.id.slice("person.".length) as PersonId).name}`;
       case "kiln":
         return "Use the glaze kiln";
       case "precision":

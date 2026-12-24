@@ -35,7 +35,7 @@ describe("session", () => {
     );
   });
 
-  it("opens containers, the dive planner at the west gate, and keeps the east gate locked", () => {
+  it("opens containers, the dive planner at the west gate and the boat at the east", () => {
     const session = new Session();
     at(session, 34, 16);
     expect(session.step(press({ interact: true })).map((r) => r.event)).toContainEqual({
@@ -47,9 +47,9 @@ describe("session", () => {
       type: "planner_opened",
     });
     at(session, 86, 36);
-    expect(session.step(press({ interact: true })).map((r) => r.event)).toContainEqual(
-      expect.objectContaining({ type: "rejected", reason: "locked" }),
-    );
+    expect(session.step(press({ interact: true })).map((r) => r.event)).toContainEqual({
+      type: "travel_opened",
+    });
   });
 
   it("rechecks reach when a transfer is committed", () => {

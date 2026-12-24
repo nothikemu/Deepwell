@@ -5,7 +5,7 @@ import type { ItemId } from "./items";
  * Spans are inclusive. A floor occupies its own row; you stand on its top edge.
  */
 export interface FloorSpan {
-  id: "beacon" | "weather" | "habitation" | "works" | "landing";
+  id: "beacon" | "weather" | "habitation" | "works" | "landing" | "roof" | "mezzanine" | "platform";
   name: string;
   row: number;
   from: number;
@@ -49,7 +49,14 @@ export type FixtureKind =
   | "cat"
   | "fire"
   | "breach"
-  | "bail";
+  | "bail"
+  | "boat"
+  | "sign"
+  | "shed"
+  | "board"
+  | "ledger"
+  | "festival"
+  | "person";
 
 export interface FixtureSpec {
   id: string;

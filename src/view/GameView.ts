@@ -7,6 +7,7 @@ import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
 import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
 import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
+import { TOWN_DECK } from "../content/town";
 import { DECK, type FixtureSpec } from "../content/deck";
 import { TICK_HZ, TILE_PX, subToPx } from "../core/units";
 import { CellFlag, type Grid } from "../sim/grid/Grid";
@@ -31,6 +32,7 @@ import type { Mark, Overlay, Trace } from "./marks";
 import type { CrewState } from "../sim/crew/state";
 import { CrewScene } from "./scene/crew";
 import { Perils } from "./scene/perils";
+import { TownScene, type TownFrame } from "./town/TownScene";
 import type { HazardState } from "../sim/hazard/state";
 import { Machines } from "./scene/machines";
 import { Station } from "./scene/station";
@@ -70,6 +72,11 @@ export interface ViewFrame {
   showGrid: boolean;
   crew: CrewState;
   hazards: HazardState;
+  /** Set in Port Remnant: the town is drawn instead of the rig. */
+  town: Omit<TownFrame, "daylight" | "time" | "dt" | "reducedMotion" | "focus"> | null;
+  /** Set on the crossing: how far the town boat is from the landing. */
+  ferry: number | null;
+  festivalLights: readonly number[];
   previousCrew: Record<string, { x: number; y: number }> | null;
   freshNote: boolean;
   /** Set while diving: the sea is drawn instead of the rig. */
@@ -132,6 +139,9 @@ export class GameView {
   private readonly composer: EffectComposer;
   private readonly rigPasses: { enabled: boolean }[];
   private readonly seaPass: RenderPass;
+  private readonly townPass: RenderPass;
+  private readonly town: TownScene;
+  private townFocus: THREE.Vector3 | null = null;
   private readonly dive: DiveScene;
   private readonly water = new WaterPass();
   private readonly bloom: UnrealBloomPass;
@@ -163,6 +173,7 @@ export class GameView {
   private targets: readonly FixtureSpec[] = DECK.fixtures;
   private readonly envMap: THREE.Texture;
   private cameraState: CameraState | null = null;
+  private shown: "rig" | "sea" | "town" = "rig";
   private grid: THREE.Group | null = null;
   private renderScale = 1;
   private reach = 0;
@@ -230,10 +241,14 @@ export class GameView {
     this.dive = new DiveScene(this.mats, this.envMap);
     this.seaPass = new RenderPass(this.dive.scene, this.camera);
     this.seaPass.enabled = false;
+    this.town = new TownScene(this.mats, this.envMap);
+    this.townPass = new RenderPass(this.town.scene, this.camera);
+    this.townPass.enabled = false;
     this.rigPasses = [behind, front, this.water];
     this.composer.addPass(behind);
     this.composer.addPass(front);
     this.composer.addPass(this.seaPass);
+    this.composer.addPass(this.townPass);
     this.composer.addPass(this.water);
     this.composer.addPass(this.bloom);
     this.composer.addPass(new OutputPass());
@@ -277,12 +292,52 @@ export class GameView {
     };
   }
 
-  private show(sea: boolean): void {
-    if (this.seaPass.enabled === sea) return;
-    this.seaPass.enabled = sea;
-    for (const pass of this.rigPasses) pass.enabled = !sea;
-    if (sea) this.dive.reset();
+  private show(place: "rig" | "sea" | "town"): void {
+    if (this.shown === place) return;
+    this.shown = place;
+    this.seaPass.enabled = place === "sea";
+    this.townPass.enabled = place === "town";
+    for (const pass of this.rigPasses) pass.enabled = place === "rig";
+    if (place === "sea") this.dive.reset();
     else this.cameraState = null;
+    this.townFocus = null;
+  }
+
+  private renderTown(frame: ViewFrame, town: NonNullable<ViewFrame["town"]>): void {
+    const { dt, time } = frame;
+    const goal = new THREE.Vector3(
+      Math.max(21, Math.min(TOWN_DECK.width - 21, town.player.x)),
+      town.player.y + 3,
+      0,
+    );
+    if (!this.townFocus) this.townFocus = goal.clone();
+    else this.townFocus.lerp(goal, 1 - Math.exp(-6 * dt));
+    const pixel = 1 / (TILE_PX * this.renderScale);
+    const focus = new THREE.Vector3(
+      Math.round(this.townFocus.x / pixel) * pixel,
+      Math.round(this.townFocus.y / pixel) * pixel,
+      0,
+    );
+    // Pointer picking reads the camera in picture pixels.
+    this.cameraState = snapCamera({
+      x: focus.x * TILE_PX,
+      y: -focus.y * TILE_PX,
+      vx: 0,
+      mode: "ground",
+    });
+    this.targets = frame.targets;
+    const minute = frame.minute + (frame.tick % TICKS_PER_MINUTE) / TICKS_PER_MINUTE;
+    const light = daylight(minute);
+    this.town.update(
+      { ...town, daylight: light, time, dt, reducedMotion: frame.reducedMotion, focus },
+      this.camera,
+      CAMERA_PITCH,
+    );
+    this.renderer.toneMappingExposure = light.exposure;
+    this.grade.night = light.windowGlow;
+    this.bloom.strength = 0.35 + light.windowGlow * 0.25;
+    this.renderer.info.reset();
+    this.composer.render(dt);
   }
 
   private renderSea(frame: ViewFrame, sea: NonNullable<ViewFrame["sea"]>): void {
@@ -311,9 +366,11 @@ export class GameView {
   }
 
   render(frame: ViewFrame): void {
-    this.show(frame.sea !== null);
+    this.show(frame.sea ? "sea" : frame.town ? "town" : "rig");
     if (frame.sea) return this.renderSea(frame, frame.sea);
+    if (frame.town) return this.renderTown(frame, frame.town);
     const { motion, previous, alpha, dt, time } = frame;
+    this.watchkeeper.root.visible = frame.ferry === null;
     const x = subToPx(lerp(previous.x, motion.x, alpha));
     const y = subToPx(lerp(previous.y, motion.y, alpha));
 
@@ -406,6 +463,7 @@ export class GameView {
       station: frame.station,
       hazards: frame.hazards,
       focus,
+      ferry: frame.ferry,
       time,
       reducedMotion: frame.reducedMotion,
     });
@@ -446,6 +504,7 @@ export class GameView {
     this.mist.update(light.haze, night, sway);
 
     this.backdrop.update({
+      festival: frame.festivalLights,
       camX,
       camY,
       daylight: light,

@@ -72,6 +72,17 @@ export interface Habit {
   spot: Spot;
 }
 
+/** The colours that make a figure someone. */
+export interface Look {
+  coat: number;
+  trousers: number;
+  hat: number;
+  band: number;
+  hair: number;
+  skin: number;
+  scarf: number;
+}
+
 export interface ResidentSpec {
   id: ResidentId;
   name: string;
@@ -87,15 +98,7 @@ export interface ResidentSpec {
   /** The small thing done when there is nothing else to do. */
   quiet: string;
   skill: Partial<Record<JobKind, number>>;
-  look: {
-    coat: number;
-    trousers: number;
-    hat: number;
-    band: number;
-    hair: number;
-    skin: number;
-    scarf: number;
-  };
+  look: Look;
   lines: Partial<Record<LineContext, readonly string[]>>;
 }
 

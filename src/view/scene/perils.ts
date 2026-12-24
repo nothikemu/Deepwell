@@ -15,6 +15,8 @@ export interface PerilsFrame {
   hazards: HazardState;
   /** Camera centre in world units, so rain falls where you're looking. */
   focus: THREE.Vector3;
+  /** The town boat on its way out or back: 0 at the landing, 1 gone. */
+  ferry: number | null;
   time: number;
   reducedMotion: boolean;
 }
@@ -32,6 +34,7 @@ export class Perils {
   private readonly spray: THREE.InstancedMesh;
   private readonly rain: THREE.InstancedMesh;
   private readonly boat = new THREE.Group();
+  private readonly ferry = new THREE.Group();
   private readonly bars = new Map<string, THREE.Mesh>();
   private readonly dummy = new THREE.Object3D();
 
@@ -95,6 +98,18 @@ export class Perils {
     this.boat.position.set(90.5, -DECK.seaLevelRow + 0.1, -0.6);
     this.root.add(this.boat);
 
+    // The town ferry: a squat hull, a cabin and a lamp.
+    const hull = (size: [number, number, number], colour: number, x: number, y: number) => {
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(...size), mats.flat(colour));
+      mesh.position.set(x, y, 0);
+      this.ferry.add(mesh);
+    };
+    hull([3.6, 0.8, 1.1], 0xa9523c, 0, 0);
+    hull([1.4, 0.9, 0.8], 0xf4ebd0, -0.4, 0.8);
+    hull([0.3, 0.3, 0.3], 0xffd88d, 1.3, 0.7);
+    this.ferry.visible = false;
+    this.root.add(this.ferry);
+
     for (const door of DOORS) {
       const bar = new THREE.Mesh(
         new THREE.BoxGeometry(1.3, 0.2, 0.2),
@@ -114,6 +129,14 @@ export class Perils {
     this.water(station, t);
     this.weather(hazards, frame.focus, t, calm);
     this.boat.visible = hazards.rival !== null;
+    this.ferry.visible = frame.ferry !== null;
+    if (frame.ferry !== null) {
+      this.ferry.position.set(
+        87 + frame.ferry * 14,
+        -DECK.seaLevelRow + 0.35 + Math.sin(t * 1.3) * 0.08,
+        0.2,
+      );
+    }
     this.boat.position.y = -DECK.seaLevelRow + 0.1 + Math.sin(t * 1.1) * 0.07;
     this.boat.rotation.z = Math.sin(t * 0.8) * 0.03;
     for (const [id, bar] of this.bars) bar.visible = station.sealed[id] ?? false;

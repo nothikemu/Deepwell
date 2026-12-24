@@ -42,6 +42,28 @@ import { fishOf } from "../content/sea";
 import { help, type HazardEvent } from "./hazard/events";
 import { decide } from "./hazard/log";
 import { createHazards, type HazardState } from "./hazard/state";
+import { TOWN_DECK, type PersonId } from "../content/town";
+import { festivalOn, joinFestival } from "./town/festivals";
+import { gift, peopleAt, sceneChoose, sceneNext, stopOf, talk } from "./town/people";
+import {
+  accept,
+  cancel,
+  deliver,
+  expire,
+  requestState,
+  type RequestRefusal,
+} from "./town/requests";
+import { buy, sell, type TradeRefusal } from "./town/shop";
+import { createTown, type TownState } from "./town/state";
+import {
+  radioWorks,
+  sail,
+  sailRefusal,
+  sleepInShed,
+  voyageChoice,
+  voyageTick,
+  type SailRefusal,
+} from "./town/travel";
 import { hazardMinute } from "./hazard/step";
 import { terrainFor } from "./dive/terrain";
 import { roomAt, roomIndex } from "./station/layout";
@@ -107,6 +129,8 @@ const MAX_DELAY = 100;
 const CASK_RAIN = 600;
 /** The west gate at the landing is the way down. */
 export const DIVE_GATE = "gate.west";
+/** The east gate is where the boat ties up. */
+export const BOAT_GATE = "gate.east";
 /** A rescue takes an hour of station time. */
 export const RESCUE_MINUTES = 60;
 /** Where the figure steps out of the water. */
@@ -147,7 +171,10 @@ export type RejectKey =
   | "nothing_here"
   | "not_carried"
   | "no_room"
-  | "storm";
+  | "storm"
+  | TradeRefusal
+  | RequestRefusal
+  | SailRefusal;
 
 export type WorldEvent =
   | MotionEvent
@@ -167,6 +194,21 @@ export type WorldEvent =
   | HazardEvent
   | { type: "planner_opened" }
   | { type: "talk_opened"; who: ResidentId }
+  | { type: "travel_opened" }
+  | { type: "map_opened" }
+  | { type: "shed_opened" }
+  | { type: "requests_opened" }
+  | { type: "ledger_opened" }
+  | { type: "festival_opened" }
+  | { type: "person_opened"; who: PersonId }
+  | { type: "scene_opened"; who: PersonId }
+  | { type: "voyage_started"; to: "town" | "rig" }
+  | { type: "voyage_held"; text: string }
+  | { type: "arrived"; place: "town" | "rig" }
+  | { type: "slept" }
+  | { type: "traded"; item: ItemId; count: number; chits: number; bought: boolean }
+  | { type: "request_done"; title: string; chits: number; text: string }
+  | { type: "festival_joined"; name: string; text: string }
   | { type: "bed_opened"; bed: number }
   | { type: "tank_opened" }
   | { type: "counter_opened" }
@@ -174,7 +216,7 @@ export type WorldEvent =
   | { type: "rejected"; reason: RejectKey; target?: string; part?: ItemId }
   | { type: "transfer"; receipt: Receipt; command: InventoryCommand };
 
-export type Place = "rig" | "sea";
+export type Place = "rig" | "sea" | "boat" | "town";
 
 export interface World {
   tick: Tick;
@@ -191,6 +233,8 @@ export interface World {
   station: StationState;
   crew: CrewState;
   hazards: HazardState;
+  town: TownState;
+  readonly townGrid: Grid;
   focusId: string | null;
 }
 
@@ -229,12 +273,40 @@ export function createWorld(deck: DeckPlan = DECK, seed = 6): World {
     station: createStation(deck.width * deck.height),
     crew: createCrew(),
     hazards: createHazards(),
+    town: createTown(),
+    townGrid: buildDeckGrid(TOWN_DECK),
     focusId: null,
   };
 }
 
+/** The floors and walls underfoot where the watchkeeper is. */
+export const gridOf = (world: World): Grid =>
+  world.place === "town" ? world.townGrid : world.grid;
+
+/** The stalls, boards and whoever's about in Port Remnant just now. */
+function townTargets(world: World): FixtureSpec[] {
+  const { day, minute } = world.calendar.snapshot();
+  const list: FixtureSpec[] = TOWN_DECK.fixtures.filter(
+    (f) => f.kind !== "festival" || festivalOn(day) !== null,
+  );
+  if (requestState(world, "lamp")?.status === "open") {
+    list.push({ id: "lamp.pier", kind: "sign", column: 23, floorRow: 30 });
+  }
+  for (const { spec, stop } of peopleAt(minute)) {
+    list.push({
+      id: `person.${spec.id}`,
+      kind: "person",
+      column: stop.column,
+      floorRow: stop.floorRow,
+      priority: 4,
+    });
+  }
+  return list;
+}
+
 /** Everything that can be walked up to, fixed or built. */
 export function worldTargets(world: World): FixtureSpec[] {
+  if (world.place === "town") return townTargets(world);
   return [
     ...world.deck.fixtures,
     ...stationTargets(world.station),
@@ -343,11 +415,35 @@ function sealDecision(world: World, doorId: string): void {
   }
 }
 
+function useTown(world: World, target: FixtureSpec): WorldEvent[] {
+  if (target.id.startsWith("person.")) {
+    const who = target.id.slice("person.".length) as PersonId;
+    const events = talk(world, who);
+    return events.some((e) => e.type === "scene_opened")
+      ? events
+      : [...events, { type: "person_opened", who }];
+  }
+  if (target.id === "lamp.pier") {
+    const result = deliver(world, "lamp");
+    return result.ok ? result.events : [{ type: "rejected", reason: result.reason }];
+  }
+  const opens: Partial<Record<FixtureSpec["kind"], WorldEvent>> = {
+    boat: { type: "travel_opened" },
+    sign: { type: "map_opened" },
+    shed: { type: "shed_opened" },
+    board: { type: "requests_opened" },
+    ledger: { type: "ledger_opened" },
+    festival: { type: "festival_opened" },
+  };
+  return [opens[target.kind] ?? { type: "rejected", reason: "nothing_here" }];
+}
+
 function interact(world: World, target: FixtureSpec | undefined): WorldEvent[] {
   if (!target) return [{ type: "rejected", reason: "nothing_here" }];
-  if (!reachable(target, world.grid, world.motion)) {
+  if (!reachable(target, gridOf(world), world.motion)) {
     return [{ type: "rejected", reason: "too_far", target: target.id }];
   }
+  if (world.place === "town") return useTown(world, target);
   if (target.kind === "resident") {
     const who = target.id.slice("resident.".length) as ResidentId;
     const r = world.crew.residents.find((o) => o.id === who)!;
@@ -375,7 +471,16 @@ function use(world: World, target: FixtureSpec): WorldEvent {
       };
     case "gate":
       if (target.id === DIVE_GATE) return { type: "planner_opened" };
+      if (target.id === BOAT_GATE) return { type: "travel_opened" };
       return { type: "rejected", reason: "locked", target: target.id };
+    case "boat":
+    case "sign":
+    case "shed":
+    case "board":
+    case "ledger":
+    case "festival":
+    case "person":
+      return { type: "rejected", reason: "nothing_here" };
     case "press":
     case "bench":
     case "kiln":
@@ -448,6 +553,10 @@ function dawn(world: World): WorldEvent[] {
     world.station.ledger.waterRain += rain;
   }
   events.push(...crewDawn(world));
+  // Yesterday's trade moves today's prices; anything overdue lapses.
+  world.town.yesterday = world.town.today;
+  world.town.today = {};
+  expire(world);
   return events;
 }
 
@@ -587,7 +696,11 @@ export function stepWorld(world: World, input: TickInput): WorldEvent[] {
   if (world.place === "sea") {
     world.focusId = null;
     events.push(...stepSea(world, input));
-  } else events.push(...stepRig(world, input));
+  } else if (world.place === "boat") {
+    world.focusId = null;
+    events.push(...voyageTick(world));
+  } else if (world.place === "town") events.push(...stepTown(world, input));
+  else events.push(...stepRig(world, input));
 
   events.push(...crewMove(world));
   if (world.tick % ENV_TICKS === 0) events.push(...environment(world));
@@ -598,6 +711,29 @@ export function stepWorld(world: World, input: TickInput): WorldEvent[] {
     events.push(...crewMinute(world), ...hazardMinute(world));
   if (calendar.some((e) => e.type === "phase_changed" && e.phase === "dawn"))
     events.push(...dawn(world));
+  return events;
+}
+
+/** The figure in Port Remnant: walking and talking. */
+function stepTown(world: World, input: TickInput): WorldEvent[] {
+  const events: WorldEvent[] = [];
+  const moved = stepMotion(world.motion, input, world.townGrid, TOWN_DECK.ladders);
+  world.motion = moved.state;
+  events.push(...moved.events);
+  const targets = townTargets(world);
+  const focus = focusTarget(targets, world.townGrid, world.motion);
+  world.focusId = focus?.id ?? null;
+  if (world.motion.x > 86 * TILE_SUB) world.town.seenDeck = true;
+  if (input.lamp) {
+    if (carriesHandLamp(world)) events.push(toggle(world, "handLamp"));
+    else events.push({ type: "rejected", reason: "not_carried" });
+  }
+  if (input.interact) {
+    const target = input.interactTarget
+      ? targets.find((f) => f.id === input.interactTarget)
+      : (focus ?? undefined);
+    events.push(...interact(world, target));
+  }
   return events;
 }
 
@@ -656,7 +792,109 @@ export type StationCommand =
 
 export type DiveCommand = { kind: "dive" } | { kind: "rescue" };
 
+/** The boat, the counters, the board and the people ashore. */
+export type TownCommand =
+  | { kind: "sail" }
+  | { kind: "voyage"; choice: "carry" | "back" }
+  | { kind: "shed" }
+  | { kind: "watch"; resident: ResidentId | null }
+  | { kind: "buy"; person: PersonId; item: ItemId; stamp: string }
+  | { kind: "sell"; item: ItemId; count: number; stamp: string }
+  | { kind: "talk"; person: PersonId }
+  | { kind: "gift"; person: PersonId; item: ItemId }
+  | { kind: "sceneNext" }
+  | { kind: "sceneChoose"; option: string }
+  | { kind: "accept" | "deliver" | "abandon"; request: string }
+  | { kind: "festival" };
+
+const TOWN_KINDS: readonly string[] = [
+  "sail",
+  "voyage",
+  "shed",
+  "watch",
+  "buy",
+  "sell",
+  "talk",
+  "gift",
+  "sceneNext",
+  "sceneChoose",
+  "accept",
+  "deliver",
+  "abandon",
+  "festival",
+];
+
+const isTown = (command: WorldCommand): command is TownCommand => TOWN_KINDS.includes(command.kind);
+
+function applyTown(world: World, command: TownCommand): ApplyResult {
+  const inTown = world.place === "town";
+  const beside = (id: PersonId) => inTown && inReach(world, `person.${id}`);
+  const atBoard = (request: string) => {
+    if (!inTown) return false;
+    if (request === "lamp") return inReach(world, "lamp.pier") || inReach(world, "board.requests");
+    return (
+      inReach(world, "board.requests") ||
+      peopleAt(world.calendar.snapshot().minute).some(({ spec }) =>
+        inReach(world, `person.${spec.id}`),
+      )
+    );
+  };
+  const outcome = (
+    result: { ok: true; events: WorldEvent[] } | { ok: false; reason: RejectKey },
+  ) => (result.ok ? accept1(...result.events) : refuse(result.reason));
+
+  switch (command.kind) {
+    case "watch":
+      world.crew.watch = command.resident;
+      return accept1();
+    case "voyage":
+      return voyageChoice(world, command.choice) ? accept1() : refuse("nothing_here");
+    case "sail": {
+      const gate = inTown ? "boat.home" : BOAT_GATE;
+      if ((world.place !== "rig" && !inTown) || !inReach(world, gate)) return refuse("too_far");
+      const reason = sailRefusal(world);
+      return reason ? refuse(reason) : accept1(...sail(world));
+    }
+    case "shed":
+      if (!inTown || !inReach(world, "shed")) return refuse("too_far");
+      return accept1(...sleepInShed(world));
+    case "buy":
+      if (!beside(command.person)) return refuse("too_far");
+      return outcome(buy(world, command.person, command.item, command.stamp));
+    case "sell": {
+      const near = peopleAt(world.calendar.snapshot().minute).some(({ spec }) => beside(spec.id));
+      if (!near) return refuse("too_far");
+      return outcome(sell(world, command.item, command.count, command.stamp));
+    }
+    case "talk":
+      if (!beside(command.person) || !stopOf(command.person, world.calendar.snapshot().minute))
+        return refuse("too_far");
+      return accept1(...talk(world, command.person));
+    case "gift":
+      if (!beside(command.person)) return refuse("too_far");
+      return outcome(gift(world, command.person, command.item));
+    case "sceneNext":
+      return sceneNext(world) ? accept1() : refuse("nothing_here");
+    case "sceneChoose": {
+      const events = sceneChoose(world, command.option);
+      return events ? accept1(...events) : refuse("nothing_here");
+    }
+    case "accept":
+      if (!atBoard(command.request)) return refuse("too_far");
+      return outcome(accept(world, command.request));
+    case "deliver":
+      if (!atBoard(command.request)) return refuse("too_far");
+      return outcome(deliver(world, command.request));
+    case "abandon":
+      return outcome(cancel(world, command.request));
+    case "festival":
+      if (!inTown || !inReach(world, "festival")) return refuse("too_far");
+      return outcome(joinFestival(world));
+  }
+}
+
 export type WorldCommand =
+  | TownCommand
   | InventoryCommand
   | StationCommand
   | DiveCommand
@@ -709,17 +947,17 @@ const refuse = (reason: RejectKey, part?: ItemId): ApplyResult => ({
   events: [{ type: "rejected", reason, ...(part ? { part } : {}) }],
 });
 
-const accept = (...events: WorldEvent[]): ApplyResult => ({ ok: true, events });
+const accept1 = (...events: WorldEvent[]): ApplyResult => ({ ok: true, events });
 
 const inReach = (world: World, id: string): boolean => {
   const target = worldTargets(world).find((t) => t.id === id);
-  return target !== undefined && reachable(target, world.grid, world.motion);
+  return target !== undefined && reachable(target, gridOf(world), world.motion);
 };
 
 function applyStation(world: World, command: StationCommand): ApplyResult {
   const station = world.station;
   const queued = (plan: Plan, part?: ItemId): ApplyResult =>
-    plan.ok ? accept({ type: "order_queued" }) : refuse(plan.reason, part);
+    plan.ok ? accept1({ type: "order_queued" }) : refuse(plan.reason, part);
 
   switch (command.kind) {
     case "build":
@@ -740,7 +978,7 @@ function applyStation(world: World, command: StationCommand): ApplyResult {
     }
     case "cancelOrder":
       cancelOrder(station, command.order);
-      return accept();
+      return accept1();
     case "service":
       return queued(queueService(station, world.inventory, command.device), "I063");
     case "craft": {
@@ -748,14 +986,14 @@ function applyStation(world: World, command: StationCommand): ApplyResult {
       const result = startCraft(station, world.inventory, command.station, command.output);
       if (!result.ok) return refuse(result.reason);
       world.inventory = result.inventory;
-      return accept({ type: "craft_started", output: command.output });
+      return accept1({ type: "craft_started", output: command.output });
     }
     case "cancelCraft": {
       if (!inReach(world, stationFixtureId(command.station))) return refuse("too_far");
       const result = stopCraft(station, world.inventory, command.station);
       if (!result.ok) return refuse(result.reason);
       world.inventory = result.inventory;
-      return accept();
+      return accept1();
     }
     case "setFan":
     case "setRank": {
@@ -773,7 +1011,7 @@ function applyStation(world: World, command: StationCommand): ApplyResult {
         };
       }
       station.revision += 1;
-      return accept();
+      return accept1();
     }
     case "setRule": {
       if (!inReach(world, command.device)) return refuse("too_far");
@@ -782,7 +1020,7 @@ function applyStation(world: World, command: StationCommand): ApplyResult {
       const high = clamp(command.high, 2, MAX_TRACE);
       gauge.rule = { ...gauge.rule, high, low: clamp(command.low, 1, high - 1) };
       station.revision += 1;
-      return accept();
+      return accept1();
     }
     case "setDelay": {
       if (!inReach(world, command.device)) return refuse("too_far");
@@ -790,13 +1028,13 @@ function applyStation(world: World, command: StationCommand): ApplyResult {
       if (fan?.kind !== "fan") return refuse("nothing_here");
       fan.controller = { ...fan.controller, delay: clamp(command.delay, 0, MAX_DELAY), pending: 0 };
       station.revision += 1;
-      return accept();
+      return accept1();
     }
     case "operate": {
       if (!inReach(world, command.target)) return refuse("too_far");
       const target = worldTargets(world).find((t) => t.id === command.target)!;
       const event = operate(world, target);
-      return event.type === "rejected" ? refuse(event.reason, event.part) : accept(event);
+      return event.type === "rejected" ? refuse(event.reason, event.part) : accept1(event);
     }
   }
 }
@@ -815,17 +1053,20 @@ export function applyCommand(world: World, command: WorldCommand): ApplyResult {
     if (world.hazards.storm?.blowing) return refuse("storm");
     startDive(world.dive, world.inventory);
     world.place = "sea";
-    return accept({ type: "dived" });
+    return accept1({ type: "dived" });
   }
   if (command.kind === "rescue") {
     if (world.place !== "sea") return refuse("nothing_here");
     return { ok: true, events: rescue(world, "called") };
   }
-  if (world.place !== "rig" && !(isInventory(command) && packOnly(command)))
+  if (isTown(command)) return applyTown(world, command);
+  // Away from the rig only the pack is to hand, and whatever the radio can carry.
+  const radioed = command.kind === "muster" && world.place !== "sea" && radioWorks(world);
+  if (world.place !== "rig" && !radioed && !(isInventory(command) && packOnly(command)))
     return refuse("too_far");
   if (isCrew(command)) {
     const result = applyCrew(world, command, (id) => inReach(world, id));
-    return result.ok ? accept() : refuse(result.reason);
+    return result.ok ? accept1() : refuse(result.reason);
   }
   if (!isInventory(command)) return applyStation(world, command);
 

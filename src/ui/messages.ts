@@ -23,7 +23,13 @@ export const REJECTIONS: Record<RejectKey, string> = {
   cannot_build: "That can't go there.",
   occupied: "Something is already in the way.",
   no_room: "Your pack is full. Free a slot first.",
-  storm: "No descent while the squall is on. Wait it out.",
+  storm: "No boats and no diving while the squall is on. Wait it out.",
+  closed: "The stalls have packed up. Try again in the morning.",
+  not_here: "Not here, not now.",
+  stale: "Prices moved. Check the counter again.",
+  no_money: "Not enough chits.",
+  bound: "They won't buy that.",
+  too_late: "The last boat's gone. The shed by the pier is free.",
 };
 
 /** "2 Linen Patches", "1 Plate Offcut". */
@@ -89,6 +95,18 @@ export function captionFor(event: WorldEvent): string | null {
     case "trace_found":
       return `Archive trace: ${getItem(event.item).name}.`;
     case "alarm":
+      return event.text;
+    case "voyage_started":
+      return event.to === "town" ? "Casting off for Port Remnant." : "Casting off for home.";
+    case "arrived":
+      return event.place === "town" ? "Port Remnant." : "Station Six.";
+    case "slept":
+      return "You slept on a bench. The morning boat is up.";
+    case "traded":
+      return `${event.bought ? "Bought" : "Sold"} ${event.count} ${getItem(event.item).name} for ${event.chits} chits.`;
+    case "request_done":
+      return `${event.title}: done. ${event.chits} chits.`;
+    case "festival_joined":
       return event.text;
     case "tool_broken":
       return `Your ${getItem(event.item).name} gave out. The loan pick still works.`;

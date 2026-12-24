@@ -5,7 +5,10 @@
 import { Mixer } from "../audio/Mixer";
 import type { CueId } from "../audio/Cues";
 import { DECK } from "../content/deck";
-import { TILE_PX, TILE_SUB, asTick, subToPx, type Tick } from "../core/units";
+import { TOWN_DECK } from "../content/town";
+import { horizonLights } from "../sim/town/festivals";
+import type { MotionState } from "../sim/motion/motion";
+import { TICK_HZ, TILE_PX, TILE_SUB, asTick, subToPx, type Tick } from "../core/units";
 import { InputState } from "../input/InputState";
 import { padFromGamepad } from "../input/gamepad";
 import { loadSettings, storeSettings } from "../platform/web/preferences";
@@ -115,6 +118,43 @@ const freshNote = (world: World) => {
   const { day, minute } = world.calendar.snapshot();
   return !!note && (day - 1) * 1440 + minute - note.minute < 10;
 };
+
+/** The watchkeeper in Port Remnant, drawn between the last two ticks. */
+function townFrame(world: World, previous: MotionState, alpha: number, reached: boolean) {
+  const { motion } = world;
+  const lerp = (a: number, b: number) => subToPx(a + (b - a) * alpha) / TILE_PX;
+  const { day, minute } = world.calendar.snapshot();
+  return {
+    player: {
+      x: lerp(previous.x, motion.x),
+      y: -lerp(previous.y, motion.y),
+      pose: {
+        mode: motion.mode,
+        vx: subToPx(motion.vx) * TICK_HZ,
+        vy: subToPx(motion.vy) * TICK_HZ,
+        facing: motion.facing,
+        walkPx: subToPx(motion.walkDistance),
+        climbPx: subToPx(motion.climbDistance),
+        landTicks: motion.landTicks,
+        reach: reached ? 0.3 : 0,
+        handLamp: world.devices.handLamp,
+      },
+    },
+    day,
+    minute,
+    lights: horizonLights(world.town),
+    lampFixed: world.town.requests["lamp"]?.status === "done",
+  };
+}
+
+/** How far the town boat has got from the landing, or null when it isn't crossing. */
+function ferryOf(world: World): number | null {
+  const voyage = world.town.voyage;
+  if (world.place !== "boat" || !voyage) return null;
+  const gone = 1 - voyage.left / voyage.total;
+  const near = voyage.to === "town" ? gone : 1 - gone;
+  return Math.min(1, near * 4);
+}
 
 const lampLit = (world: World) =>
   world.devices.lamp && world.station.devices.some((d) => d.kind === "lamp" && d.powered);
@@ -312,8 +352,11 @@ export async function createGame(root: HTMLElement, restart: () => void): Promis
     } else if (!ui.isOpen) {
       if (input.takePressed("inventory")) ui.openItems(null);
       else if (input.takePressed("back") || input.takePressed("pause")) ui.openPause();
-      else if (input.takePressed("chart")) ui.openChart();
-      else if (input.takePressed("crew")) ui.openCrew();
+      else if (input.takePressed("chart")) {
+        // The same key brings up the town map ashore.
+        if (session.world.place === "town") ui.openMap();
+        else ui.openChart();
+      } else if (input.takePressed("crew")) ui.openCrew();
       else if (input.takePressed("inspect")) ui.inspectFocus();
       else if (input.takePressed("build")) ui.openBuild();
       else {
@@ -381,7 +424,8 @@ export async function createGame(root: HTMLElement, restart: () => void): Promis
     const { motion, devices, station } = session.world;
     const calendar = session.world.calendar.snapshot();
     const column = Math.floor(motion.x / TILE_SUB);
-    const floor = DECK.floors.find(
+    const deck = session.world.place === "town" ? TOWN_DECK : DECK;
+    const floor = deck.floors.find(
       (f) => f.row * TILE_SUB === motion.y && column >= f.from && column <= f.to,
     );
     const diver = session.world.dive.diver;
@@ -490,6 +534,17 @@ export async function createGame(root: HTMLElement, restart: () => void): Promis
       showGrid,
       crew: world.crew,
       hazards: world.hazards,
+      town:
+        world.place === "town"
+          ? townFrame(
+              world,
+              session.previousMotion,
+              session.paused ? 1 : session.scheduler.alpha,
+              reached,
+            )
+          : null,
+      ferry: ferryOf(world),
+      festivalLights: horizonLights(world.town).slice(9),
       previousCrew: session.paused ? null : session.previousCrew,
       freshNote: freshNote(world),
       sea:

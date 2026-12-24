@@ -75,6 +75,18 @@ commit and push after each; report what each leaves out instead of calling its c
 | Socket key, net wand and signal paddle have items but no recipes yet                        | No recipe ships without a working tool                                | Craftable placeholders           | They return with wear (M5), brood tanks (M4) and the town skiff (M6)                    |
 | Under water the build, inspect and overlay keys mean anchor, sounding and chart             | No new keys to learn beyond M                                         | Separate dive bindings           | The hint line changes below the surface                                                 |
 
+### 2026-12-24: Milestone 6 choices
+
+| Choice                                                                                                 | Why                                        | Alternative rejected  | Consequence                             |
+| ------------------------------------------------------------------------------------------------------ | ------------------------------------------ | --------------------- | --------------------------------------- |
+| The crossing runs the rig a calendar minute per tick (about two real seconds) and stops for bad news   | §16 wants travel to advance the simulation | A loading screen      | The rig can flood while you shop        |
+| No fare in either direction                                                                            | Nobody may be stranded by money            | A fare with credit    | Chits only buy goods                    |
+| Last boat home 21:00; miss it and sleep in the public shed till 06:00                                  | §16 asks for a consequence                 | Night sailings        | A lost night, nothing else              |
+| Buy at 125% of value, sell at 55%; counter goods carry their list price                                | §13 prices                                 | Free prices           | No recipe makes money from bought parts |
+| Prices move 2% per unit of yesterday's trade, in season food is 10% cheaper, always within 80% to 125% | §16 bounded variation                      | Live repricing        | Quotes expire at noon and dawn          |
+| Trust is 100 a heart; scenes at 2 and 5 hearts; eight hearts earns a line of thanks                    | §16                                        | Full eight heart arcs | The joint projects are not built yet    |
+| Conversations live in saved state, not in the panel                                                    | §05 reload test                            | UI state              | A reload resumes mid scene              |
+
 ### 2026-12-24: Milestone 5 choices
 
 | Choice                                                                                             | Why                                               | Alternative rejected     | Consequence                                                          |
@@ -241,6 +253,21 @@ routes); it touches the station only through work orders, device use and power d
 Sealed doors and fire cut walking routes; a fire near a ladder closes it. Residents flee, muster on
 your call and reroute when a way closes. A rescue from below grants two quiet hours.
 
+## Port Remnant (authored in `src/content/town.ts`)
+
+Three levels: the seed roof, the quiet mezzanine and the platforms. Boat at the left, stalls and
+boards under the train shed, the flooded end and observation deck at the right. Nine people keep
+their own hours; the map (M ashore, or the sign) says where each one is or will be.
+
+| Season (14 days) | Festival               | Bring         | Market days |
+| ---------------- | ---------------------- | ------------- | ----------- |
+| Thaw             | Day 11, Open Windows   | A seed packet | 3 and 10    |
+| Glare            | Day 12, Long Table     | Food          | 3 and 10    |
+| Drift            | Day 9, Return Mail     | Nothing       | 3 and 10    |
+| Frost            | Day 13, One Lit Window | Nothing       | 3 and 10    |
+
+Each festival joined adds a coloured light to the gold row on the horizon, seen from the rig.
+
 ## Movement and input rules
 
 Walk 92, climb 64, ground accel 780, braking 950, gravity 680, terminal 230, hop 140 px/s. Hitbox
@@ -317,6 +344,20 @@ clear a cell or pass a hatch.
 | Return to a changed cave, recover a marked bundle, surface with something that changes a rig decision           | Tests: bundle recovery; sea iron fired in the kiln; tide wheel        |
 | Pressure warning readable without sound                                                                         | Text and caption                                                      |
 | No hostile pursuit or bosses                                                                                    | None                                                                  |
+
+## Milestone 6 gate
+
+| Requirement (§05)                                                                    | State                       |
+| ------------------------------------------------------------------------------------ | --------------------------- |
+| Travel planning, standby watch, arrival, return                                      | Done                        |
+| Nine townspeople, shops, ledger, requests                                            | Done; five requests         |
+| Friendship scenes                                                                    | Two each, at 2 and 5 hearts |
+| Four seasons, a festival each, one clock                                             | Done                        |
+| Planner shows time away, weather, on duty, space, missed departure                   | Done                        |
+| Price variation after exact transaction tests                                        | Done                        |
+| Midnight at sea, full pack, missed market day, delivery at closing, reload mid scene | Tests                       |
+| Rig active offscreen; home without a fare; services discoverable                     | Tests                       |
+| A Port Remnant consequence visible from the rig                                      | Festival lights             |
 
 ## Milestone 5 gate
 

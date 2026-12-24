@@ -68,6 +68,8 @@ const SKY_SHADER = {
 };
 
 export interface BackdropFrame {
+  /** Lights over Port Remnant for festivals you joined. */
+  festival: readonly number[];
   camX: number;
   camY: number;
   daylight: Daylight;
@@ -152,8 +154,22 @@ export class Backdrop {
     this.buildBoat();
     this.buildGulls();
     for (const layer of this.layers) this.weld(layer.group);
+    // Unwelded, so each can be lit by its festival.
+    for (let i = 0; i < 12; i += 1) {
+      const lamp = new THREE.Mesh(
+        new THREE.BoxGeometry(3, 3, 1),
+        this.mats.own(new THREE.MeshBasicMaterial()),
+      );
+      lamp.position.set(628 + i * 9, 6 + (i % 2) * 2, 1);
+      lamp.visible = false;
+      this.coast!.group.add(lamp);
+      this.festival.push(lamp);
+    }
     this.weld(this.boat);
   }
+
+  private coast: Layer | null = null;
+  private readonly festival: THREE.Mesh[] = [];
 
   private layer(factor: number, z: number, depth: number): Layer {
     const group = new THREE.Group();
@@ -208,6 +224,7 @@ export class Backdrop {
   /** The coast and Port Remnant: a flooded rail terminus with its row of little gold lights. */
   private buildCoast(stream: ReturnType<typeof createStream>): void {
     const coast = this.layer(0.12, -700, 0.55);
+    this.coast = coast;
     for (let x = -140; x < 800; x += 18) {
       const rise = x > 330 ? 3 + stream.next() * 6 : 2 + stream.next() * 4;
       this.rect(coast, x, -2, 20, rise);
@@ -316,6 +333,14 @@ export class Backdrop {
 
   update(frame: BackdropFrame): void {
     const { camX, camY, daylight: light, time, reducedMotion } = frame;
+    this.festival.forEach((lamp, i) => {
+      const colour = frame.festival[i];
+      lamp.visible = colour !== undefined;
+      if (colour === undefined) return;
+      (lamp.material as THREE.MeshBasicMaterial).color
+        .setHex(colour)
+        .multiplyScalar(0.5 + light.windowGlow);
+    });
     const drift = camX - REFERENCE_X;
     const parallax = reducedMotion ? 0.25 : 1;
     const waterline = LOGICAL_HEIGHT / 2 + camY - SEA_PX;

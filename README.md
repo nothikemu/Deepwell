@@ -2,9 +2,10 @@
 
 _A light in the window._ A side-view 2.5D survival settlement game about making an obsolete oil
 platform into a home: fully modeled 3D with pixel-art textures, seen through a fixed orthographic
-camera. **Milestone 5** is playable: five people, a cat and the station's own voice live aboard. They
-grow, cook, eat, sleep and tell you why. Squalls open seams, cables part, machines wear and a
-crab guards its patch. Go over the side for ten fields of salvage, fire sea iron
+camera. **Milestone 6** is playable: five people, a cat and the station's own voice live aboard. They
+grow, cook, eat, sleep and tell you why. Squalls open seams, cables part, machines wear and a crab
+guards its patch. A boat crosses to Port Remnant, where nine people trade, ask favours and throw a
+festival each season. Go over the side for ten fields of salvage, fire sea iron
 in the kiln and hang a tide wheel at the landing.
 
 "Rig Bottom" is a working title.
@@ -93,6 +94,13 @@ step while halted on a failed audit.
 - Worn machines: inspect (Q) and service them with a cloth roll or bearing grease.
 - Below, the warden crab ignores a dark lamp, sleeps at slack water and will take a fish.
 
+## Port Remnant
+
+- The boat gate is at the east end of the landing. The planner shows arrival, who's on duty and the
+  forecast; no fare either way. Last boat home at 21:00.
+- Ashore, E talks and trades. M shows the map: who is where, and when.
+- Requests and the public ledger are on the boards by the stalls.
+
 ## Scripts
 
 | Script                              | What it does                                        |
@@ -107,7 +115,7 @@ step while halted on a failed audit.
 ## Layout
 
 `src/core`, `src/content`, `src/sim` (the crew in `src/sim/crew`, the sea in `src/sim/dive`,
-trouble in `src/sim/hazard`) and
+trouble in `src/sim/hazard`, town in `src/sim/town`) and
 `src/app/Session.ts` are the game and know nothing about
 graphics. `src/view` draws it with Three.js, `src/ui` is HTML. Design notes are in
 [DESIGN.md](DESIGN.md), open items in [TODO.md](TODO.md), art in [art/](art/ART_SPEC.md).

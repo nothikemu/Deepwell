@@ -2,9 +2,9 @@
 
 ## Waiting on the owner
 
-- [ ] Play M1 to M5 on real hardware with a keyboard and a physical controller; note frame rate
-      from the F3 view, whether the sounds play, how diving feels, whether the crew read as people
-      and whether trouble feels fair.
+- [ ] Play M1 to M6 on real hardware with a keyboard and a physical controller; note frame rate
+      from the F3 view, whether the sounds play, how diving feels, whether the crew read as people,
+      whether trouble feels fair and whether the town is worth the trip.
 - [ ] Decide whether the full brief belongs in this public repository (as `docs/BRIEF.md`) or
       the repository becomes private.
 - [ ] Check the title before public use ("RigBottom" listing unverified).
@@ -57,11 +57,27 @@
 - Storms damage seams and cables, not roofs, lamps or the tank.
 - Balance is untested by a person: storm frequency, wear rate and breach speed are first guesses.
 
+## Known limits (M6)
+
+- Two short scenes per person; no heart-eight visits, joint projects or relationship routes.
+- Five requests, repeatable once a season. No surveys of places, only of fish.
+- Port Remnant has no ramps, weather of its own or townspeople walking between stops.
+- Town people use one greeting and two idle lines each.
+- Signal paddle and skiff deferred; the boat is the only crossing.
+
 ## Deferred by the brief
 
-- M6: Port Remnant. M7: saves and full settings, bosses. M8: polish, packaging.
+- M7: saves and full settings, bosses. M8: polish, packaging.
 
 ## Verification evidence (2026-12-24, cloud container, Ubuntu 24.04, Chromium, SwiftShader)
+
+M6:
+
+- `npm run check`: typecheck, lint, format, 324 unit and replay tests, production build.
+- `npm run test:browser`: 19 tests, adding a round trip to Port Remnant with a purchase.
+- The M6 gate tests: a night crossing, held for news and turned back, the squall and last boat, exact
+  trades, stale quotes, market days, no profit loops, delivery at closing, a reload mid scene, a
+  festival light. A day trip replayed at two frame rates.
 
 M5:
 

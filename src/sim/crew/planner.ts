@@ -219,8 +219,9 @@ function options(world: World, r: Resident, clock: Clock, passed: Passed[]): Opt
   if (r.hurt !== null) return list;
   emergencies(world, r, clock, list, passed);
 
-  // Sleep, on the clock or when spent.
-  const night = asleepHours(spec, clock.minute);
+  // Sleep, on the clock or when spent. The standby watch stays up while you're away.
+  const onWatch = crew.watch === r.id && world.place !== "rig" && energy > 1500;
+  const night = !onWatch && asleepHours(spec, clock.minute);
   if (energy < 1000 || (night && energy < 9800)) {
     const wake = spec.sleep[1];
     const until = clock.now + ((wake - clock.minute + 1440) % 1440 || 480);

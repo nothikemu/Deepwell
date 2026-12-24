@@ -3,6 +3,7 @@
  * (idle 4 frames at 4 fps, walk 8, climb 6 tied to distance, landing 3, reach 4).
  */
 import * as THREE from "three";
+import type { Look } from "../../content/residents";
 import type { MoveMode } from "../../sim/motion/motion";
 import { weld } from "../geo";
 import type { Materials } from "../materials";
@@ -27,15 +28,6 @@ export interface Pose {
 }
 
 /** A crew member's colours; the watchkeeper keeps the painted yellow oilskin. */
-export interface Look {
-  coat: number;
-  trousers: number;
-  hat: number;
-  band: number;
-  hair: number;
-  skin: number;
-  scarf: number;
-}
 
 export interface FigureOptions {
   look?: Look;

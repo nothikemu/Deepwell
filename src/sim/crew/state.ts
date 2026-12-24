@@ -198,6 +198,8 @@ export interface CrewState {
   blockedLadders: string[];
   /** Everyone to shelter until the all clear. */
   muster: boolean;
+  /** Who keeps the standby watch while you're away. */
+  watch: ResidentId | null;
   counter: Portion[];
   cooking: CookJob | null;
   lastDish: ItemId | null;
@@ -277,6 +279,7 @@ export function createCrew(): CrewState {
     protected: {},
     blockedLadders: [],
     muster: false,
+    watch: null,
     counter: [],
     cooking: null,
     lastDish: null,
