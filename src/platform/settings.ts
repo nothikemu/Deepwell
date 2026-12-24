@@ -1,0 +1,68 @@
+/** Preferences only. Game saves arrive in M7; nothing here can change the world. */
+import { ACTIONS, RECOVERY_KEY, restoreDefaults, type Bindings } from "../input/bindings";
+import type { RenderMode } from "../view/viewport";
+
+export const TEXT_SCALES = [0.85, 1, 1.25, 1.5] as const;
+
+export interface Settings {
+  textScale: number;
+  reducedMotion: boolean;
+  captions: boolean;
+  sound: boolean;
+  renderMode: RenderMode;
+  bindings: Bindings;
+}
+
+export function defaultSettings(reducedMotion = false): Settings {
+  return {
+    textScale: 1,
+    reducedMotion,
+    captions: true,
+    sound: true,
+    renderMode: "smooth",
+    bindings: restoreDefaults(),
+  };
+}
+
+const isStringList = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.every((v) => typeof v === "string");
+const isButtonList = (value: unknown): value is number[] =>
+  Array.isArray(value) && value.every((v) => Number.isInteger(v));
+
+export function parseSettings(raw: string | null, reducedMotion = false): Settings {
+  const settings = defaultSettings(reducedMotion);
+  if (!raw) return settings;
+  let data: unknown;
+  try {
+    data = JSON.parse(raw);
+  } catch {
+    return settings;
+  }
+  if (typeof data !== "object" || data === null || Array.isArray(data)) return settings;
+  const record = data as Record<string, unknown>;
+
+  if ((TEXT_SCALES as readonly unknown[]).includes(record.textScale)) {
+    settings.textScale = record.textScale as number;
+  }
+  for (const key of ["reducedMotion", "captions", "sound"] as const) {
+    if (typeof record[key] === "boolean") settings[key] = record[key];
+  }
+  if (record.renderMode === "crisp" || record.renderMode === "smooth") {
+    settings.renderMode = record.renderMode;
+  }
+  const bindings = record.bindings;
+  if (typeof bindings === "object" && bindings !== null) {
+    for (const action of ACTIONS) {
+      const entry = (bindings as Record<string, unknown>)[action];
+      if (typeof entry !== "object" || entry === null) continue;
+      const { keys, buttons } = entry as Record<string, unknown>;
+      if (isStringList(keys) && isButtonList(buttons)) {
+        settings.bindings[action] = { keys: [...keys], buttons: [...buttons] };
+      }
+    }
+    if (!settings.bindings.back.keys.includes(RECOVERY_KEY)) {
+      settings.bindings.back.keys.unshift(RECOVERY_KEY);
+    }
+  }
+  return settings;
+}

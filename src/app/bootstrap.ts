@@ -1,0 +1,390 @@
+/**
+ * Composition root: builds the session, view, UI, input and audio, runs one frame loop and tears
+ * all of it down again. Changing panels never restarts the world or multiplies clocks.
+ */
+import { Mixer } from "../audio/Mixer";
+import type { CueId } from "../audio/Cues";
+import { DECK } from "../content/deck";
+import { TILE_PX, TILE_SUB, asTick, subToPx, type Tick } from "../core/units";
+import { InputState } from "../input/InputState";
+import { padFromGamepad } from "../input/gamepad";
+import { loadSettings, storeSettings } from "../platform/web/preferences";
+import type { Settings } from "../platform/settings";
+import { chunkOfCell, CHUNK_SIZE } from "../sim/grid/chunks";
+import { IDLE_INPUT, type TickInput, type WorldEvent } from "../sim/world";
+import { GameUi } from "../ui/GameUi";
+import { GameView } from "../view/GameView";
+import { TextureLibrary } from "../view/textures/library";
+import {
+  LOGICAL_HEIGHT,
+  LOGICAL_WIDTH,
+  fitViewport,
+  toLogical,
+  type Viewport,
+} from "../view/viewport";
+import { Session } from "./Session";
+
+export interface Game {
+  destroy(): void;
+}
+
+const CONSUMED_KEYS = new Set([
+  "Space",
+  "Tab",
+  "ArrowLeft",
+  "ArrowRight",
+  "ArrowUp",
+  "ArrowDown",
+  "F2",
+  "F3",
+  "F4",
+  "F6",
+]);
+
+function cueFor(event: WorldEvent): CueId | null {
+  switch (event.type) {
+    case "device_toggled":
+      return "switch";
+    case "container_opened":
+      return "crate";
+    case "rejected":
+      return "deny";
+    case "footstep":
+      return "step";
+    case "rung":
+      return "rung";
+    case "landed":
+      return "land";
+    default:
+      return null;
+  }
+}
+
+const reaches = (event: WorldEvent) =>
+  event.type === "container_opened" ||
+  (event.type === "device_toggled" && event.device !== "handLamp") ||
+  (event.type === "rejected" && event.reason === "locked");
+
+export async function createGame(root: HTMLElement, restart: () => void): Promise<Game> {
+  let settings: Settings = loadSettings();
+  const textures = new TextureLibrary();
+  await textures.loadOverrides(new URL("assets/textures/manifest.json", document.baseURI).href);
+
+  const session = new Session({ record: import.meta.env.DEV });
+  const view = new GameView(textures, session.world.grid);
+  root.replaceChildren(view.canvas);
+
+  const input = new InputState();
+  input.bindings = settings.bindings;
+  const mixer = new Mixer();
+  mixer.setMuted(!settings.sound);
+
+  let viewport: Viewport = fitViewport(
+    innerWidth,
+    innerHeight,
+    devicePixelRatio || 1,
+    settings.renderMode,
+  );
+  let reached = false;
+  let showGrid = false;
+  let pointerTarget: string | null = null;
+
+  const ui = new GameUi(root, session, input, mixer, settings, {
+    restart,
+    settingsChanged: (next) => {
+      settings = next;
+      storeSettings(next);
+      mixer.setMuted(!next.sound);
+      resize();
+    },
+  });
+  ui.showAssetFailures(textures.failures);
+
+  const resize = () => {
+    viewport = fitViewport(innerWidth, innerHeight, devicePixelRatio || 1, settings.renderMode);
+    view.resize(viewport);
+    ui.layout(viewport);
+  };
+  resize();
+
+  const unsubscribe = session.subscribe((records) => {
+    for (const { event } of records) {
+      const cue = cueFor(event);
+      if (cue) mixer.play(cue);
+      if (reaches(event)) reached = true;
+    }
+  });
+
+  // ---------------------------------------------------------------- input
+
+  const listeners = new AbortController();
+  const on = <K extends keyof WindowEventMap>(
+    type: K,
+    handler: (event: WindowEventMap[K]) => void,
+  ) => addEventListener(type, handler, { signal: listeners.signal });
+
+  on("keydown", (event) => {
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    const bound = Object.values(input.bindings).some((b) => b.keys.includes(event.code));
+    if (bound || CONSUMED_KEYS.has(event.code) || (ui.isOpen && event.code === "Enter")) {
+      event.preventDefault();
+    }
+    mixer.unlock();
+    if (event.repeat) {
+      if (ui.isOpen && !ui.isCapturing && event.code.startsWith("Arrow")) ui.handleKey(event.code);
+      return;
+    }
+    input.keyDown(event.code);
+    ui.handleKey(event.code);
+  });
+  on("keyup", (event) => {
+    // Stops a focused button from clicking a second time on release.
+    if (ui.isOpen && (event.code === "Space" || event.code === "Enter")) event.preventDefault();
+    input.keyUp(event.code);
+  });
+
+  view.canvas.addEventListener(
+    "pointerdown",
+    (event) => {
+      mixer.unlock();
+      if (event.button === 2) return input.press("back");
+      const point = toLogical(event.clientX, event.clientY, viewport);
+      if (event.button !== 0 || !point) return;
+      const id = view.pickAt(point);
+      if (!id) return;
+      pointerTarget = id;
+      input.source = "pointer";
+    },
+    { signal: listeners.signal },
+  );
+  view.canvas.addEventListener(
+    "pointermove",
+    (event) => {
+      const point = toLogical(event.clientX, event.clientY, viewport);
+      view.canvas.style.cursor = point && view.pickAt(point) ? "pointer" : "default";
+    },
+    { signal: listeners.signal },
+  );
+  view.canvas.addEventListener("contextmenu", (e) => e.preventDefault(), {
+    signal: listeners.signal,
+  });
+
+  let padSeen = false;
+  let padButtons = new Set<number>();
+  const pollPad = () => {
+    const pads = navigator.getGamepads?.() ?? [];
+    const pad = pads.find((p) => p?.mapping === "standard") ?? pads.find((p) => p !== null) ?? null;
+    if (!pad) {
+      if (padSeen) {
+        input.setPad(null);
+        ui.cancelPending();
+        padButtons = new Set();
+        padSeen = false;
+      }
+      return;
+    }
+    padSeen = true;
+    const state = padFromGamepad(pad);
+    input.setPad(state);
+    // The stick steers menus like the d-pad.
+    const now = new Set(state.buttons);
+    if (state.up) now.add(12);
+    if (state.down) now.add(13);
+    if (state.left) now.add(14);
+    if (state.right) now.add(15);
+    for (const button of now) {
+      if (padButtons.has(button)) continue;
+      mixer.unlock();
+      if (ui.isOpen) ui.handlePadButton(button);
+    }
+    padButtons = now;
+  };
+
+  const globalActions = () => {
+    if (input.takePressed("perf")) ui.perfVisible = !ui.perfVisible;
+    if (import.meta.env.DEV) {
+      if (input.takePressed("devGrid")) showGrid = !showGrid;
+      if (input.takePressed("devDusk")) session.dispatch({ kind: "devAdvanceToDusk" }, "debug");
+      if (input.takePressed("devReset")) session.dispatch({ kind: "devReset" }, "debug");
+    }
+    if (!ui.isOpen) {
+      if (input.takePressed("inventory")) ui.openItems(null);
+      else if (input.takePressed("back") || input.takePressed("pause")) ui.openPause();
+      else {
+        (["quick1", "quick2", "quick3", "quick4", "quick5"] as const).forEach((action, i) => {
+          if (input.takePressed(action)) ui.useQuick(i);
+        });
+        if (input.takePressed("quickPrev")) ui.cycleSelectedQuick(-1);
+        if (input.takePressed("quickNext")) ui.cycleSelectedQuick(1);
+      }
+    }
+    if (ui.isOpen) input.clearPressed();
+  };
+
+  const sample = (_tick: Tick): TickInput => {
+    const target = pointerTarget;
+    pointerTarget = null;
+    return {
+      ...IDLE_INPUT,
+      left: input.isHeld("left"),
+      right: input.isHeld("right"),
+      up: input.isHeld("up"),
+      down: input.isHeld("down"),
+      hop: input.takePressed("hop"),
+      interact: input.takePressed("interact") || target !== null,
+      lamp: input.takePressed("lamp"),
+      ...(target ? { interactTarget: target } : {}),
+    };
+  };
+
+  // ---------------------------------------------------------------- focus
+
+  const blur = () => {
+    input.clear();
+    pointerTarget = null;
+    ui.cancelPending();
+    session.pause("blur");
+    mixer.suspend();
+  };
+  const focus = () => {
+    if (document.hidden) return;
+    session.resume("blur");
+    mixer.resume();
+    last = performance.now();
+  };
+  on("blur", blur);
+  on("focus", focus);
+  document.addEventListener("visibilitychange", () => (document.hidden ? blur() : focus()), {
+    signal: listeners.signal,
+  });
+  on("resize", resize);
+
+  // ---------------------------------------------------------------- loop
+
+  const frameTimes: number[] = [];
+  let last = performance.now();
+  let time = 0;
+  let raf = 0;
+  let published = "";
+
+  const publish = () => {
+    const { motion, devices } = session.world;
+    const calendar = session.world.calendar.snapshot();
+    const column = Math.floor(motion.x / TILE_SUB);
+    const floor = DECK.floors.find(
+      (f) => f.row * TILE_SUB === motion.y && column >= f.from && column <= f.to,
+    );
+    const data: Record<string, string> = {
+      floor: floor?.id ?? "",
+      column: String(column),
+      mode: motion.mode,
+      lamp: String(devices.lamp),
+      beacon: String(devices.beacon),
+      handLamp: String(devices.handLamp),
+      day: String(calendar.day),
+      minute: String(calendar.minute),
+      panel: ui.panelKind,
+      paused: String(session.paused),
+      ready: "true",
+    };
+    const key = Object.values(data).join("|");
+    if (key === published) return;
+    published = key;
+    Object.assign(root.dataset, data);
+  };
+
+  const perfLines = (): string[] => {
+    const sorted = [...frameTimes].sort((a, b) => a - b);
+    const at = (p: number) =>
+      (sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * p))] ?? 0).toFixed(1);
+    const mean = sorted.reduce((a, b) => a + b, 0) / Math.max(1, sorted.length);
+    const camera = view.cameraCentre;
+    const from = chunkOfCell(
+      Math.floor((camera.x - LOGICAL_WIDTH / 2) / TILE_PX),
+      Math.floor((camera.y - LOGICAL_HEIGHT / 2) / TILE_PX),
+    );
+    const to = chunkOfCell(
+      Math.floor((camera.x + LOGICAL_WIDTH / 2) / TILE_PX),
+      Math.floor((camera.y + LOGICAL_HEIGHT / 2) / TILE_PX),
+    );
+    const visible = (to.cx - from.cx + 1) * (to.cy - from.cy + 1);
+    const total = Math.ceil(DECK.width / CHUNK_SIZE) * Math.ceil(DECK.height / CHUNK_SIZE);
+    const { motion } = session.world;
+    const cell = {
+      x: Math.floor(subToPx(motion.x) / TILE_PX),
+      y: Math.floor(subToPx(motion.y) / TILE_PX),
+    };
+    const chunk = chunkOfCell(cell.x, cell.y);
+    const { calls, triangles } = view.stats;
+    return [
+      `fps ${(1000 / Math.max(mean, 0.001)).toFixed(0)}  frame ms p50 ${at(0.5)} p95 ${at(0.95)} p99 ${at(0.99)}`,
+      `steps ${session.scheduler.lastSteps}  dropped ${session.scheduler.droppedSeconds.toFixed(2)} s  tick ${session.world.tick}`,
+      `chunks in view ${visible} / ${total}  cell ${cell.x},${cell.y}  chunk ${chunk.cx},${chunk.cy}`,
+      `input ${input.source}  render ${viewport.renderWidth}x${viewport.renderHeight}`,
+      `draw calls ${calls}  triangles ${triangles}`,
+    ];
+  };
+
+  const loop = (now: number) => {
+    raf = requestAnimationFrame(loop);
+    const elapsed = Math.max(0, (now - last) / 1000);
+    last = now;
+    const dt = Math.min(elapsed, 0.1);
+    time += dt;
+    frameTimes.push(elapsed * 1000);
+    if (frameTimes.length > 240) frameTimes.shift();
+
+    pollPad();
+    globalActions();
+    session.frame(elapsed, sample);
+
+    const world = session.world;
+    const calendar = world.calendar.snapshot();
+    view.render({
+      motion: world.motion,
+      previous: session.previousMotion,
+      alpha: session.paused ? 1 : session.scheduler.alpha,
+      devices: world.devices,
+      minute: calendar.minute,
+      tick: asTick(world.tick),
+      openContainer: ui.openContainer,
+      focusId: ui.isOpen ? null : world.focusId,
+      reached,
+      dt,
+      time,
+      reducedMotion: settings.reducedMotion,
+      showGrid,
+    });
+    reached = false;
+    ui.update(dt, {
+      day: calendar.day,
+      minute: calendar.minute,
+      focusId: world.focusId,
+      lamp: world.devices.lamp,
+      beacon: world.devices.beacon,
+    });
+    if (ui.perfVisible) ui.setPerf(perfLines());
+    else ui.setPerf([]);
+    publish();
+  };
+  if (document.hidden) blur();
+  raf = requestAnimationFrame(loop);
+
+  // Development builds only: browser tests and screenshot tours can reach the session.
+  if (import.meta.env.DEV) Object.assign(window, { __rig: { session, view } });
+
+  return {
+    destroy() {
+      if (import.meta.env.DEV) delete (window as { __rig?: unknown }).__rig;
+      cancelAnimationFrame(raf);
+      listeners.abort();
+      unsubscribe();
+      ui.dispose();
+      view.dispose();
+      textures.dispose();
+      mixer.dispose();
+      root.replaceChildren();
+      for (const key of Object.keys(root.dataset)) delete root.dataset[key];
+    },
+  };
+}

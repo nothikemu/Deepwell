@@ -1,0 +1,174 @@
+/**
+ * Owns the world, the command queue, the fixed scheduler and output subscriptions. Changing views
+ * never restarts it, and nothing outside it advances time.
+ */
+import { asTick, type Tick } from "../core/units";
+import type { MotionState } from "../sim/motion/motion";
+import {
+  IDLE_INPUT,
+  applyCommand,
+  createWorld,
+  stepWorld,
+  type TickInput,
+  type World,
+  type WorldEvent,
+} from "../sim/world";
+import { FixedScheduler } from "./Clock";
+import type { CommandRecord, CommandResult, CommandSource, GameCommand } from "./Commands";
+
+export interface EventRecord {
+  id: string;
+  tick: Tick;
+  origin: "sim" | "command";
+  event: WorldEvent;
+}
+
+export type PauseReason = "panel" | "menu" | "blur";
+
+export type SessionListener = (events: readonly EventRecord[]) => void;
+
+export class Session {
+  readonly world: World;
+  readonly scheduler = new FixedScheduler();
+  readonly log: { commands: CommandRecord[]; inputs: Map<number, TickInput> } = {
+    commands: [],
+    inputs: new Map(),
+  };
+  /** Motion before the latest tick, for render interpolation. */
+  previousMotion: MotionState;
+
+  private readonly record: boolean;
+  private readonly pauses = new Set<PauseReason>();
+  private readonly listeners = new Set<SessionListener>();
+  private readonly queued: CommandRecord[] = [];
+  private readonly processed = new Set<number>();
+  private commandSeq = 0;
+  private eventSeq = 0;
+  private transaction = 0;
+
+  constructor(options: { record?: boolean; world?: World } = {}) {
+    this.record = options.record ?? false;
+    this.world = options.world ?? createWorld();
+    this.previousMotion = this.world.motion;
+  }
+
+  get paused(): boolean {
+    return this.pauses.size > 0;
+  }
+
+  get pauseReasons(): ReadonlySet<PauseReason> {
+    return this.pauses;
+  }
+
+  pause(reason: PauseReason): void {
+    this.pauses.add(reason);
+  }
+
+  resume(reason: PauseReason): void {
+    if (this.pauses.delete(reason) && this.pauses.size === 0) this.scheduler.markResumed();
+  }
+
+  subscribe(listener: SessionListener): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  /** Advance by real frame time. `sample` is asked once for every tick that runs. */
+  frame(elapsedSeconds: number, sample: (tick: Tick) => TickInput): number {
+    return this.scheduler.advance(elapsedSeconds, this.paused ? 0 : 1, () => {
+      // A step that opens a panel pauses at once; the rest of the frame keeps its time.
+      if (this.paused) return false;
+      this.step(sample(asTick(this.world.tick + 1)));
+      return !this.paused;
+    });
+  }
+
+  /** Run exactly one motion tick. */
+  step(input: TickInput): EventRecord[] {
+    const tick = asTick(this.world.tick + 1);
+    const records: EventRecord[] = [];
+    for (let i = 0; i < this.queued.length; i += 1) {
+      const next = this.queued[i];
+      if (next && next.tick <= tick) {
+        this.queued.splice(i, 1);
+        i -= 1;
+        this.execute(next, records);
+      }
+    }
+    this.previousMotion = this.world.motion;
+    if (this.record && !isIdle(input)) this.log.inputs.set(tick, { ...input });
+    this.wrap(stepWorld(this.world, input), "sim", records);
+    this.emit(records);
+    return records;
+  }
+
+  inputAt(tick: number): TickInput {
+    return this.log.inputs.get(tick) ?? IDLE_INPUT;
+  }
+
+  /** Commit a command now; it is recorded against the next tick. */
+  dispatch(command: GameCommand, source: CommandSource): CommandResult {
+    this.commandSeq += 1;
+    const records: EventRecord[] = [];
+    const result = this.execute(
+      { seq: this.commandSeq, tick: asTick(this.world.tick + 1), source, actor: "player", command },
+      records,
+    );
+    this.emit(records);
+    return result ?? { ok: false, reason: "nothing_here" };
+  }
+
+  /** Queue a recorded command for its own tick. */
+  schedule(record: CommandRecord): void {
+    this.queued.push(record);
+    this.queued.sort((a, b) => a.tick - b.tick || a.seq - b.seq);
+  }
+
+  /** Everything gameplay-relevant, for determinism checks. */
+  snapshot() {
+    const { tick, calendar, motion, inventory, devices, focusId } = this.world;
+    return structuredClone({
+      tick,
+      calendar: calendar.snapshot(),
+      motion,
+      inventory,
+      devices,
+      focusId,
+    });
+  }
+
+  private execute(record: CommandRecord, out: EventRecord[]): CommandResult | null {
+    if (this.processed.has(record.seq)) return null;
+    this.processed.add(record.seq);
+    this.commandSeq = Math.max(this.commandSeq, record.seq);
+    if (this.record) this.log.commands.push(record);
+    const applied = applyCommand(this.world, record.command);
+    // A teleport must not be drawn as motion.
+    if (record.command.kind === "devReset") this.previousMotion = this.world.motion;
+    this.wrap(applied.events, "command", out);
+    if (!applied.ok) return { ok: false, reason: applied.reason };
+    this.transaction += 1;
+    return { ok: true, txn: this.transaction };
+  }
+
+  private wrap(events: WorldEvent[], origin: "sim" | "command", out: EventRecord[]): void {
+    for (const event of events) {
+      this.eventSeq += 1;
+      out.push({ id: `${this.world.tick}:${this.eventSeq}`, tick: this.world.tick, origin, event });
+    }
+  }
+
+  private emit(records: EventRecord[]): void {
+    if (records.length === 0) return;
+    for (const listener of this.listeners) listener(records);
+  }
+}
+
+const isIdle = (input: TickInput): boolean =>
+  !input.left &&
+  !input.right &&
+  !input.up &&
+  !input.down &&
+  !input.hop &&
+  !input.interact &&
+  !input.lamp;

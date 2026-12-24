@@ -1,0 +1,10 @@
+node_modules/
+dist/
+test-results/
+playwright-report/
+coverage/
+*.log
+.env
+.env.*
+# The full production brief is the owner's to publish. It is not committed by default.
+docs/BRIEF.md
