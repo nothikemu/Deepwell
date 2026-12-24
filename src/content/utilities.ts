@@ -27,12 +27,13 @@ export const REPAIR_PARTS: Readonly<Record<Medium, ItemId>> = {
   signal: "I079",
 };
 
-export type BuildableDevice = "dynamo" | "bank" | "fan";
+export type BuildableDevice = "dynamo" | "bank" | "fan" | "tide";
 
 export const DEVICE_ITEMS: Readonly<Record<BuildableDevice, ItemId>> = {
   dynamo: "I171",
   bank: "I173",
   fan: "I175",
+  tide: "I172",
 };
 
 export type Placeable =

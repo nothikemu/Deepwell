@@ -4,7 +4,7 @@
  */
 import * as THREE from "three";
 import { DECK } from "../../content/deck";
-import { DOORS, DUCTS, ROOMS } from "../../content/station";
+import { DOORS, DUCTS, ROOMS, TIDE_MOUNT } from "../../content/station";
 import type { Medium } from "../../content/utilities";
 import { GAS, SPECIES } from "../../sim/atmosphere/gas";
 import { NEIGHBOURS, OPPOSITE, shapeSides, SIDE } from "../../sim/networks/sides";
@@ -165,6 +165,22 @@ export class Machines {
     this.buildBulkhead();
     this.buildHaze();
     this.buildLever();
+    this.buildMount();
+  }
+
+  /** The empty bracket at the landing's end where a tide wheel can hang. */
+  private buildMount(): void {
+    const steel = this.mats.flat(0x394a55, { roughness: 0.5, metalness: 0.6 });
+    const centre = { x: TIDE_MOUNT.x + 1.5, y: -(TIDE_MOUNT.y + 1.5) };
+    const bar = (w: number, h: number, x: number, y: number, z: number) => {
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.18), steel);
+      mesh.position.set(x, y, z);
+      mesh.castShadow = true;
+      this.root.add(mesh);
+    };
+    bar(3.4, 0.18, centre.x - 0.2, centre.y, -1.9);
+    bar(0.18, 1.7, centre.x - 1.9, centre.y - 0.75, -1.9);
+    bar(0.6, 0.6, centre.x, centre.y, -1.85);
   }
 
   private buildBulkhead(): void {
@@ -522,6 +538,111 @@ export class Machines {
         rz: Math.PI / 2,
       });
       return () => {};
+    }
+    if (device.kind === "kiln") {
+      const brick = kit.paint(0x8a4a38);
+      kit.box([2.6, 1.7, 1.1], brick, { x: cx, y: base + 0.86, z: -2.1 });
+      for (let row = 0; row < 5; row += 1) {
+        kit.box([2.64, 0.05, 1.14], kit.paint(0x522e32), {
+          x: cx,
+          y: base + 0.25 + row * 0.33,
+          z: -2.1,
+        });
+      }
+      kit.cylinder(1.1, 1.3, 0.55, brick, { x: cx, y: base + 1.98, z: -2.1 });
+      kit.cylinder(0.24, 0.3, 1.1, kit.steel(0x394a55), { x: cx + 0.7, y: base + 2.7, z: -2.3 });
+      kit.cylinder(0.34, 0.34, 0.12, kit.steel(0x73808a), { x: cx + 0.7, y: base + 3.28, z: -2.3 });
+      kit.box([1.04, 0.86, 0.06], kit.steel(0x2b343c), { x: cx - 0.2, y: base + 0.72, z: -1.54 });
+      const mouth = this.mats.own(
+        new THREE.MeshStandardMaterial({
+          color: 0x1a0c08,
+          emissive: 0xff7a2a,
+          emissiveIntensity: 0,
+        }),
+      );
+      const fire = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.62, 0.04), mouth);
+      fire.position.set(cx - 0.2, base + 0.72, -1.49);
+      group.add(fire);
+      return (d, frame) => {
+        if (d.kind !== "kiln") return;
+        const flicker = frame.reducedMotion ? 0 : Math.sin(frame.time * 13) * 0.25;
+        mouth.emissiveIntensity = approach(
+          mouth.emissiveIntensity,
+          d.powered ? 2.6 + flicker : 0,
+          6,
+          frame.dt,
+        );
+      };
+    }
+    if (device.kind === "precision") {
+      const wood = kit.paint(0x6e4a32);
+      kit.box([2.85, 0.12, 0.8], wood, { x: cx, y: base + 0.95, z: -2.1 });
+      for (const dx of [-1.3, 0, 1.3])
+        kit.box([0.12, 0.9, 0.6], wood, { x: cx + dx, y: base + 0.46, z: -2.15 });
+      kit.box([0.34, 0.26, 0.3], kit.steel(0x394a55), { x: cx - 0.6, y: base + 1.14, z: -2 });
+      kit.rod([cx + 0.6, base + 1, -2.3], [cx + 0.55, base + 1.75, -2.2], 0.04, kit.steel());
+      kit.rod([cx + 0.55, base + 1.75, -2.2], [cx + 0.1, base + 1.65, -2], 0.04, kit.steel());
+      kit.cylinder(0.22, 0.22, 0.05, kit.steel(0xc9a24a), {
+        x: cx + 0.08,
+        y: base + 1.55,
+        z: -1.98,
+      });
+      for (let i = 0; i < 4; i += 1) {
+        kit.box([0.07, 0.3, 0.05], kit.steel(0x9aa3a8), {
+          x: cx - 0.2 + i * 0.16,
+          y: base + 1.55,
+          z: -2.4,
+          rz: (i - 1.5) * 0.12,
+        });
+      }
+      const lens = this.mats.own(
+        new THREE.MeshStandardMaterial({
+          color: 0xbfe8ff,
+          emissive: 0xfff1cc,
+          emissiveIntensity: 0,
+        }),
+      );
+      const glass = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.17, 0.03, 20), lens);
+      glass.position.set(cx + 0.08, base + 1.52, -1.98);
+      group.add(glass);
+      return (d, frame) => {
+        if (d.kind === "precision") {
+          lens.emissiveIntensity = approach(lens.emissiveIntensity, d.powered ? 2 : 0, 8, frame.dt);
+        }
+      };
+    }
+    if (device.kind === "tide") {
+      const hub: [number, number] = [cx, base + 1.5];
+      const wheel = new THREE.Group();
+      wheel.position.set(hub[0], hub[1], -1.3);
+      kit.part(new THREE.TorusGeometry(1.35, 0.09, 8, 36), kit.steel(0x6f8f80), wheel);
+      kit.part(new THREE.TorusGeometry(0.5, 0.06, 8, 24), kit.steel(0x73808a), wheel);
+      for (let i = 0; i < 8; i += 1) {
+        const a = (i / 8) * Math.PI * 2;
+        const spoke = kit.part(new THREE.BoxGeometry(2.6, 0.07, 0.06), kit.steel(0x394a55), wheel);
+        spoke.rotation.z = a;
+        const paddle = kit.part(
+          new THREE.BoxGeometry(0.3, 0.46, 0.5),
+          kit.paint(0xa9523c),
+          wheel,
+          Math.cos(a) * 1.42,
+          Math.sin(a) * 1.42,
+          0,
+        );
+        paddle.rotation.z = a;
+      }
+      weld(wheel);
+      group.add(wheel);
+      kit.cylinder(0.2, 0.2, 0.6, kit.steel(0xc8863c), {
+        x: hub[0],
+        y: hub[1],
+        z: -1.6,
+        rx: Math.PI / 2,
+      });
+      return (d, frame) => {
+        if (d.kind === "tide" && d.turning && !frame.reducedMotion)
+          wheel.rotation.z -= frame.dt * 0.9;
+      };
     }
     // The vent: louvres in the floor that lift when it is open.
     kit.box([1.0, 0.04, 1.2], kit.paint(0x0d141c), { x: cx, y: base + 0.02, z: -1.5 });

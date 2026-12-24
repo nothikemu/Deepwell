@@ -1,11 +1,13 @@
 /** Every player-facing line the UI says about an event. Refusals say what to do next. */
 import { getItem, type ItemId } from "../content/items";
 import { recipeFor, STATION_NAMES } from "../content/recipes";
+import { REGIONS } from "../content/sea";
+import type { DiveWarning } from "../sim/dive/dive";
 import type { RejectKey, WorldEvent } from "../sim/world";
 
 export const REJECTIONS: Record<RejectKey, string> = {
   too_far: "Too far away. Walk up to it first.",
-  locked: "Locked. Dive gear isn't issued yet.",
+  locked: "Locked. The town boat hasn't called yet.",
   nothing_here: "Nothing within reach.",
   not_carried: "Your hand lamp isn't in the pack.",
   empty_source: "That slot is empty.",
@@ -44,8 +46,71 @@ const OPERATED: Record<string, [string, string]> = {
   dynamo: ["You start cranking. Stay put to keep it going.", "You stop cranking."],
 };
 
+const RESCUES = {
+  air: "Air gone. The line hauled you home. An hour lost.",
+  pressure: "Too deep for this suit. The line hauled you up. An hour lost.",
+  called: "You signalled the line and it brought you home. An hour lost.",
+};
+
+const DIVE_WARNINGS: Record<DiveWarning, string> = {
+  low_air: "Air is down to what the way home needs. Turn back.",
+  pressure: "The suit creaks. You are below its rating.",
+  cold: "The cold is getting in. Find a warm grille.",
+  line: "The line is at its end. Set an anchor on rock or turn back.",
+  anchor_rock: "That rock holds your anchor. Strike again to cut it anyway.",
+  full: "Your pack is full.",
+  silt: "Silt rises. Hold still and it settles.",
+};
+
+const DIVE_REFUSALS = {
+  nothing: "Nothing to do here.",
+  needs_pick: "This rock wants a better pick.",
+  needs_drill: "Too hard for a pick. It wants a drill.",
+  needs_tongs: "Too hot to take by hand. It wants vent tongs.",
+  unbreakable: "That will never break.",
+  no_anchor: "No rock here to hold an anchor, or none left.",
+};
+
 export function captionFor(event: WorldEvent): string | null {
   switch (event.type) {
+    case "dived":
+      return "Over the side. The line pays out behind you.";
+    case "surfaced":
+      return "Up through the gate, streaming water.";
+    case "rescued":
+      return RESCUES[event.reason];
+    case "mined":
+      return event.item ? `Cut loose: ${getItem(event.item).name}.` : null;
+    case "cache_left":
+      return "Left in a marked bundle where you can fetch it.";
+    case "cache_recovered":
+      return event.count > 0 ? `Recovered ${countOf(event.count, "find")} from your bundle.` : null;
+    case "trace_found":
+      return `Archive trace: ${getItem(event.item).name}.`;
+    case "fish_seen":
+      return `Noted in the log: ${getItem(event.item).name}.`;
+    case "landmark_seen":
+      return `${event.name}.`;
+    case "region_entered":
+      return `${REGIONS[event.region]!.name}.`;
+    case "switch_set":
+      return event.on ? "Something heavy shifts in the dark." : "It grinds back into place.";
+    case "anchor_set":
+      return "Anchor set. The line runs from here now.";
+    case "dive_warning":
+      return DIVE_WARNINGS[event.kind];
+    case "snagged":
+      return "Kelp has your cargo. Work it free.";
+    case "released":
+      return "Free.";
+    case "scalded":
+      return "A vent fires and knocks the air out of you.";
+    case "sounded":
+      return event.count
+        ? `The rod rings. ${countOf(event.count, "find")} marked.`
+        : "The rod hears only rock.";
+    case "dive_refused":
+      return DIVE_REFUSALS[event.reason];
     case "device_toggled":
       if (event.device === "lamp")
         return event.on ? "Click. The mess lamp warms." : "Click. The mess lamp goes dark.";

@@ -24,7 +24,7 @@ import { reachable } from "../sim/interaction/interaction";
 import { alerts, roomReadout } from "../sim/station/inspect";
 import { BANK_CAPACITY, devicesOf } from "../sim/station/state";
 import { activeWork, reserved, type CraftStation } from "../sim/station/work";
-import { ENV_TICKS, IDLE_INPUT, workerOf, worldTargets } from "../sim/world";
+import { DIVE_GATE, ENV_TICKS, IDLE_INPUT, workerOf, worldTargets } from "../sim/world";
 import { OVERLAYS, type Mark, type Overlay, type Trace } from "../view/marks";
 import type { Viewport } from "../view/viewport";
 import { el } from "./dom";
@@ -40,6 +40,8 @@ import {
   searchRecipes,
   type Tool,
 } from "./planning";
+import { diveReadout, readout, renderChart, renderPlanner } from "./divePanels";
+import { diveFocus } from "../sim/dive/dive";
 import {
   craftDetail,
   renderBuild,
@@ -58,6 +60,8 @@ type Panel =
   /** A device id, "segment:<id>" or "overview". */
   | { kind: "inspect"; target: string; confirm: boolean }
   | { kind: "build"; x: number; y: number; tool: number; rotation: number }
+  | { kind: "planner" }
+  | { kind: "chart" }
   | { kind: "pause" }
   | { kind: "settings" }
   | { kind: "controls"; capturing: Action | null };
@@ -88,6 +92,7 @@ const ACTION_NAMES: Record<Action, string> = {
   inspect: "Inspect",
   build: "Build",
   overlay: "Station overlay",
+  chart: "Dive chart",
   quick1: "Quick slot 1",
   quick2: "Quick slot 2",
   quick3: "Quick slot 3",
@@ -168,6 +173,8 @@ export class GameUi implements PanelKit {
   private overlayMode: Overlay = "off";
   /** Restarting loses progress, so it takes a second press. */
   private confirmRestart = false;
+  /** A called rescue drops the salvage, so it takes a second press too. */
+  private confirmRescue = false;
 
   private readonly clock = el("div", "clock");
   private readonly hint = el("div", "hint");
@@ -177,6 +184,7 @@ export class GameUi implements PanelKit {
   private readonly perf = el("pre", "perf");
   private readonly status = el("div", "status-line");
   private readonly working = el("div", "working");
+  private readonly dive = el("div", "divehud");
   private readonly fault = el("div", "fault");
   private readonly assets = el("div", "assets");
   private readonly layer = el("div", "panel-layer");
@@ -185,6 +193,8 @@ export class GameUi implements PanelKit {
   private now = 0;
   private hudKey = "";
   private statusKey = "";
+  private diveKey = "";
+  private promptKey = "";
   private readonly unsubscribe: () => void;
 
   constructor(
@@ -207,6 +217,7 @@ export class GameUi implements PanelKit {
     this.root.append(
       this.fault,
       this.status,
+      this.dive,
       this.working,
       this.clock,
       this.hint,
@@ -322,6 +333,9 @@ export class GameUi implements PanelKit {
       if (event.type === "container_opened") this.openItems(event.container);
       if (event.type === "station_opened") this.openCraft(event.station);
       if (event.type === "inspect_opened") this.openInspect(event.target);
+      if (event.type === "planner_opened") this.openPlanner();
+      // A rescue or a surfacing ends whatever was open below.
+      if ((event.type === "rescued" || event.type === "surfaced") && this.isOpen) this.close();
     }
     if (this.panel.kind === "items" || this.panel.kind === "inspect") this.render();
     this.hudKey = "";
@@ -485,7 +499,24 @@ export class GameUi implements PanelKit {
     return container ? `c:${container}:0` : "p:pack:0";
   }
 
+  openPlanner(): void {
+    this.panel = { kind: "planner" };
+    this.focus = "b:dive";
+    this.enter("panel");
+  }
+
+  openChart(): void {
+    this.panel = { kind: "chart" };
+    this.focus = "b:close";
+    this.enter("panel");
+  }
+
+  private get below(): boolean {
+    return this.session.world.place === "sea";
+  }
+
   openPause(): void {
+    this.confirmRescue = false;
     this.confirmRestart = false;
     this.panel = { kind: "pause" };
     this.focus = "b:resume";
@@ -530,6 +561,8 @@ export class GameUi implements PanelKit {
       case "craft":
       case "inspect":
       case "build":
+      case "planner":
+      case "chart":
         return this.close();
       case "items":
         if (this.split) this.split = null;
@@ -562,6 +595,11 @@ export class GameUi implements PanelKit {
     }
     if (bindings.pause.keys.includes(code) && this.panel.kind === "pause") return this.close();
     if (bindings.inspect.keys.includes(code) && this.panel.kind === "inspect") return this.close();
+    if (this.panel.kind === "chart") {
+      if (bindings.chart.keys.includes(code)) return this.close();
+      const direction = DIRECTIONS[code];
+      if (direction === "up" || direction === "down") return this.scrollChart(direction);
+    }
     const direction = DIRECTIONS[code];
     if (direction) return this.navigate(direction);
     if (
@@ -643,6 +681,9 @@ export class GameUi implements PanelKit {
       return;
     }
     const direction = PAD_DIRECTIONS[button];
+    if (this.panel.kind === "chart" && (direction === "up" || direction === "down")) {
+      return this.scrollChart(direction);
+    }
     if (direction) return this.navigate(direction);
     if (button === 0) return this.activate(this.focus);
     if (button === 1) return this.back();
@@ -655,6 +696,11 @@ export class GameUi implements PanelKit {
     else if (button === 6) this.moveHalf(this.focusedRef());
     else if (button === 8) this.takeAll();
     else if (button === 5) this.cycleQuick(this.focusedRef());
+  }
+
+  private scrollChart(direction: "up" | "down"): void {
+    const box = this.layer.querySelector(".chart-scroll");
+    box?.scrollBy({ top: (direction === "up" ? -0.4 : 0.4) * box.clientHeight });
   }
 
   private navigate(direction: Direction): void {
@@ -695,6 +741,19 @@ export class GameUi implements PanelKit {
       case "resume":
       case "close":
         return this.close();
+      case "dive":
+        if (this.dispatch({ kind: "dive" })) this.close();
+        return;
+      case "chart":
+        return this.openChart();
+      case "rescue":
+        if (!this.confirmRescue) {
+          this.confirmRescue = true;
+          return this.render();
+        }
+        this.close();
+        this.dispatch({ kind: "rescue" });
+        return;
       case "controls":
         this.panel = { kind: "controls", capturing: null };
         this.focus = "a:left";
@@ -1132,11 +1191,23 @@ export class GameUi implements PanelKit {
         renderBuild(this, panel, tools, this.panel.tool, this.buildHints());
         break;
       }
+      case "planner":
+        renderPlanner(this, panel, this.session.world.dive);
+        break;
+      case "chart":
+        renderChart(this, panel, this.session.world.dive);
+        break;
       case "pause":
         panel.append(
           el("h2", "", "Paused"),
           el("p", "quiet", "The sea keeps. Nothing moves while this is open."),
         );
+        if (this.below) {
+          const label = this.confirmRescue
+            ? "Yes, haul me up and leave the salvage"
+            : "Signal the line home";
+          panel.append(this.buttonRow([["b:rescue", label]]));
+        }
         for (const [id, label] of [
           ["b:resume", "Resume"],
           ["b:controls", "Controls"],
@@ -1337,9 +1408,12 @@ export class GameUi implements PanelKit {
       this.renderCaptions();
     }
     this.updateStation();
+    this.updateDive();
+    this.updatePrompt(hud);
     const source = this.input.source;
     const inventory = this.session.world.inventory;
     const key = [
+      this.session.world.place,
       hud.day,
       hud.minute,
       hud.focusId,
@@ -1365,7 +1439,10 @@ export class GameUi implements PanelKit {
     );
 
     const label = (action: Action) => bindingLabel(this.input.bindings, action, source);
-    this.hint.textContent = `${label("inventory")} pack · ${label("inspect")} inspect · ${label("build")} build · ${label("overlay")} overlay · ${label("back")} menu`;
+    this.hint.textContent = this.below
+      ? `${label("interact")} act · ${label("build")} anchor · ${label("inspect")} sound · ${label("chart")} chart · ${label("inventory")} pack · ${label("back")} menu`
+      : `${label("inventory")} pack · ${label("inspect")} inspect · ${label("build")} build · ${label("overlay")} overlay · ${label("chart")} chart · ${label("back")} menu`;
+    this.quick.hidden = this.below;
 
     const cells = inventory.quick.map((ref, i) => {
       const cell = el("button", `slot${i === this.selectedQuick ? " selected" : ""}`);
@@ -1391,13 +1468,65 @@ export class GameUi implements PanelKit {
       return cell;
     });
     this.quick.replaceChildren(...cells);
+  }
 
-    const verb = this.promptVerb(hud);
+  /** What interacting would do, checked every frame since it changes as you move. */
+  private updatePrompt(hud: HudState): void {
+    const verb = this.below ? this.divePrompt() : this.promptVerb(hud);
     this.prompt.hidden = !verb || this.isOpen;
-    if (verb) {
-      const badge = el("kbd", "", source === "pointer" ? "Click" : label("interact"));
-      this.prompt.replaceChildren(badge, el("span", "", verb));
+    const source = this.input.source;
+    const key = `${source}|${verb}`;
+    if (!verb || key === this.promptKey) return;
+    this.promptKey = key;
+    const label = bindingLabel(this.input.bindings, "interact", source);
+    const badge = el("kbd", "", source === "pointer" ? "Click" : label);
+    this.prompt.replaceChildren(badge, el("span", "", verb));
+  }
+
+  private divePrompt(): string | null {
+    const world = this.session.world;
+    const focus = diveFocus(world.dive, world.inventory);
+    if (!focus || world.dive.diver?.mining) return null;
+    switch (focus.kind) {
+      case "release":
+        return "Work the cargo free";
+      case "surface":
+        return "Climb out at the gate";
+      case "switch":
+        return focus.on ? "Throw the lever back" : "Throw the lever";
+      case "trace":
+        return "Take the archive trace";
+      case "cache":
+        return "Recover your bundle";
+      case "find":
+        return `Cut loose ${getItem(focus.item).name}`;
+      case "rock":
+        return "Break the rock";
+      case "fish":
+        return `Note the ${getItem(focus.item).name}`;
     }
+  }
+
+  private updateDive(): void {
+    const r = this.below ? readout(this.session.world.dive, this.session.world.inventory) : null;
+    this.dive.hidden = !r;
+    this.status.hidden = this.below;
+    if (!r) {
+      this.diveKey = "";
+      return;
+    }
+    const key = [
+      Math.round(r.air * 100),
+      r.estimate === null ? "?" : Math.round(r.estimate * 100),
+      r.depth,
+      r.field,
+      r.anchors,
+      r.cargo,
+      r.warnings.map((w) => w[0]).join(),
+    ].join("|");
+    if (key === this.diveKey) return;
+    this.diveKey = key;
+    this.dive.replaceChildren(...diveReadout(r));
   }
 
   /** The room's air, warnings and the job in hand. These change while the figure stands still. */
@@ -1451,7 +1580,19 @@ export class GameUi implements PanelKit {
       );
     }
 
-    const job = this.isOpen ? null : activeWork(world.station, worker);
+    const mining = this.session.world.dive.diver?.mining;
+    const job = this.below
+      ? mining
+        ? {
+            label: mining.find ? "Cutting loose" : "Breaking rock",
+            ratio: mining.progress / mining.total,
+          }
+        : null
+      : activeWork(world.station, worker);
+    this.showJob(this.isOpen ? null : job);
+  }
+
+  private showJob(job: { label: string; ratio: number | null } | null): void {
     this.working.hidden = !job;
     // The job in hand takes the prompt's place.
     this.root.classList.toggle("busy", job !== null);
@@ -1478,7 +1619,15 @@ export class GameUi implements PanelKit {
       case "chest":
         return fixture.container === "strainer" ? "Check the strainer" : "Open the spares chest";
       case "gate":
-        return "Dive gate (locked)";
+        return fixture.id === DIVE_GATE ? "Plan a dive" : "Town gate (locked)";
+      case "kiln":
+        return "Use the glaze kiln";
+      case "precision":
+        return "Use the precision table";
+      case "mount":
+        return station.devices.some((d) => d.kind === "tide")
+          ? "Check the tide wheel"
+          : "Hang the tide wheel here";
       case "switch":
         if (fixture.device === "beacon") return hud.beacon ? "Stop the beacon" : "Start the beacon";
         return hud.lamp ? "Switch the lamp off" : "Switch the lamp on";

@@ -52,6 +52,13 @@ import {
   type Lamp,
   type Segment,
   type StationState,
+  KILN_DEMAND,
+  PRECISION_DEMAND,
+  STEPS_PER_MINUTE,
+  TIDE_MINUTES,
+  TIDE_OUTPUT,
+  type Bench,
+  PARTS_PER_UNIT,
 } from "./state";
 
 export interface StepContext {
@@ -88,12 +95,38 @@ export const conductorsOf = (state: StationState, medium: Segment["medium"]) =>
 
 export const nodeOf = (d: Device): PowerNode => ({ id: d.id, cells: footprint(d) });
 
+const POWERED = new Set<Device["kind"]>([
+  "bank",
+  "dynamo",
+  "tide",
+  "fan",
+  "lamp",
+  "kiln",
+  "precision",
+]);
+
 export const powerNodes = (state: StationState) =>
-  state.devices
-    .filter(
-      (d) => d.kind === "bank" || d.kind === "dynamo" || d.kind === "fan" || d.kind === "lamp",
-    )
-    .map(nodeOf);
+  state.devices.filter((d) => POWERED.has(d.kind)).map(nodeOf);
+
+/** Units a minute that everything joined to a machine could give it this step. */
+export function supplyFor(state: StationState, id: string): number {
+  const network = connect(conductorsOf(state, "bus"), powerNodes(state)).find((n) =>
+    n.nodes.includes(id),
+  );
+  if (!network) return 0;
+  let parts = 0;
+  for (const d of state.devices) {
+    if (!network.nodes.includes(d.id)) continue;
+    if (d.kind === "bank") parts += Math.min(BANK_TRANSFER, d.charge);
+    if (d.kind === "dynamo" && d.pedalled) parts += DYNAMO_OUTPUT;
+    if (d.kind === "tide" && d.turning) parts += TIDE_OUTPUT;
+  }
+  return (parts * STEPS_PER_MINUTE) / PARTS_PER_UNIT;
+}
+
+/** The tide runs and slackens by turns. */
+export const tideRunning = (step: number) =>
+  Math.floor(step / (TIDE_MINUTES * STEPS_PER_MINUTE)) % 2 === 0;
 
 export const signalNodes = (state: StationState) =>
   state.devices.filter((d) => d.kind === "gauge" || d.kind === "fan").map(nodeOf);
@@ -150,15 +183,32 @@ function isBlocked(state: StationState, fan: Fan): boolean {
   return fan.blocked ? pressure < PRESSURE.recovered : pressure <= PRESSURE.starved;
 }
 
+type Consumer = Fan | Lamp | Bench;
+
+const DEMAND: Record<Consumer["kind"], number> = {
+  fan: FAN_DEMAND,
+  lamp: LAMP_DEMAND,
+  kiln: KILN_DEMAND,
+  precision: PRECISION_DEMAND,
+};
+
 function power(state: StationState, ctx: StepContext, events: StationEvent[]): void {
   const fans = devicesOf(state, "fan");
   // Decided before allocation, so a jammed fan never claims supply it cannot use.
   for (const fan of fans) fan.blocked = isBlocked(state, fan);
   const lamps = devicesOf(state, "lamp");
   for (const lamp of lamps) lamp.wanted = ctx.lampSwitch;
-  const consumers: (Fan | Lamp)[] = [...fans, ...lamps];
-  const asking = (d: Fan | Lamp) =>
-    d.kind === "fan" ? d.controller.output && !d.blocked : d.wanted;
+  for (const tide of devicesOf(state, "tide")) tide.turning = tideRunning(state.step);
+  const benches = state.devices.filter(
+    (d): d is Bench => d.kind === "kiln" || d.kind === "precision",
+  );
+  const consumers: Consumer[] = [...fans, ...lamps, ...benches];
+  const asking = (d: Consumer) => {
+    if (d.kind === "fan") return d.controller.output && !d.blocked;
+    if (d.kind === "lamp") return d.wanted;
+    const job = state.crafting[d.kind];
+    return state.attending === d.kind && job !== null && job.progress < job.total;
+  };
   const granted = new Set<string>();
   const networks = connect(conductorsOf(state, "bus"), powerNodes(state));
   for (const network of networks) {
@@ -166,7 +216,7 @@ function power(state: StationState, ctx: StepContext, events: StationEvent[]): v
       .filter((d) => network.nodes.includes(d.id) && asking(d))
       .map((d) => ({
         id: d.id,
-        demand: d.kind === "fan" ? FAN_DEMAND : LAMP_DEMAND,
+        demand: DEMAND[d.kind],
         rank: d.rank,
         on: d.powered,
         since: d.since,
@@ -179,9 +229,13 @@ function power(state: StationState, ctx: StepContext, events: StationEvent[]): v
         capacity: BANK_CAPACITY,
         transfer: BANK_TRANSFER,
       }));
-    const generation =
-      DYNAMO_OUTPUT *
-      devicesOf(state, "dynamo").filter((d) => d.pedalled && network.nodes.includes(d.id)).length;
+    const cranked = devicesOf(state, "dynamo").filter(
+      (d) => d.pedalled && network.nodes.includes(d.id),
+    );
+    const turning = devicesOf(state, "tide").filter(
+      (d) => d.turning && network.nodes.includes(d.id),
+    );
+    const generation = DYNAMO_OUTPUT * cranked.length + TIDE_OUTPUT * turning.length;
     const result = allocatePower({
       generation,
       loads,

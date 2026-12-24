@@ -23,8 +23,11 @@ import {
   type Segment,
   type StationState,
   type Tank,
+  KILN_DEMAND,
+  PRECISION_DEMAND,
+  type Bench,
 } from "./state";
-import { conductorsOf, fanPorts, nodeOf, powerNodes, signalNodes } from "./step";
+import { conductorsOf, fanPorts, nodeOf, powerNodes, signalNodes, supplyFor } from "./step";
 
 export interface Trace {
   segments: number[];
@@ -53,6 +56,9 @@ const DEVICE_TITLES: Record<Device["kind"], string> = {
   grate: "Floor drain",
   outfall: "Outfall",
   vent: "Floor vent",
+  kiln: "Glaze kiln",
+  precision: "Precision table",
+  tide: "Tide wheel",
 };
 
 /** What a machine is called, telling the two kinds of tank apart. */
@@ -86,7 +92,9 @@ interface Supply {
 function supplyOf(state: StationState, id: string): Supply {
   const conductors = conductorsOf(state, "bus");
   const nodes = powerNodes(state);
-  const sources = state.devices.filter((d) => d.kind === "bank" || d.kind === "dynamo");
+  const sources = state.devices.filter(
+    (d) => d.kind === "bank" || d.kind === "dynamo" || d.kind === "tide",
+  );
   // The first source that is actually joined wins; else the first that was meant to be.
   const joined = sources.find((s) => {
     const path = route(conductors, nodes, s.id, id);
@@ -431,6 +439,36 @@ function inspectLamp(state: StationState, lamp: Lamp): Inspection {
   });
 }
 
+/** The powered benches draw only while worked, and say when the supply is too small for them. */
+function inspectBench(state: StationState, d: Bench): Inspection {
+  const supply = supplyOf(state, d.id);
+  const title = DEVICE_TITLES[d.kind];
+  const trace = supply.trace;
+  if (!supply.connected) {
+    const { reason, action } = supply;
+    return report({ title, status: "No power", tone: "warn", reason, action, trace });
+  }
+  const demand = perMinute(d.kind === "kiln" ? KILN_DEMAND : PRECISION_DEMAND);
+  const offered = supplyFor(state, d.id);
+  if (!d.powered && offered < demand) {
+    return report({
+      title,
+      status: "Short of supply",
+      tone: "warn",
+      reason: `It draws ${demand} units a minute; what is joined to it gives ${Math.floor(offered)}.`,
+      action: "Add a storage bank, or hang the tide wheel at the landing.",
+      trace,
+    });
+  }
+  const working = state.crafting[d.kind] !== null;
+  return report({
+    title,
+    status: d.powered ? "Working" : working ? "Waiting for you" : "Ready",
+    reason: `Draws ${demand} units a minute, only while someone works a job at it.`,
+    trace,
+  });
+}
+
 export function inspect(state: StationState, target: string): Inspection | null {
   if (target.startsWith("segment:")) {
     const segment = state.segments.find((s) => `segment:${s.id}` === target);
@@ -444,6 +482,17 @@ export function inspect(state: StationState, target: string): Inspection | null 
   if (d.kind === "tank") return inspectTank(state, d);
   if (d.kind === "lamp") return inspectLamp(state, d);
   if (d.kind === "grate") return inspectGrate(state, d);
+  if (d.kind === "tide") {
+    return report({
+      title: DEVICE_TITLES.tide,
+      status: d.turning ? "Turning" : "Slack water",
+      tone: "good",
+      reason: d.turning
+        ? "Sixteen units a minute while the tide runs."
+        : "The tide is slack. It turns again within ninety minutes.",
+    });
+  }
+  if (d.kind === "kiln" || d.kind === "precision") return inspectBench(state, d);
   if (d.kind === "dynamo") {
     return report({
       title: DEVICE_TITLES.dynamo,

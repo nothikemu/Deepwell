@@ -1,55 +1,9 @@
 /**
- * Item registry slice for Milestone 1. Stable keys come from the production ledger; names are
- * display strings and never identity. Icons are original 16x16 pixel art authored as text.
+ * Item registry. Stable keys and names come from the production ledger; names are display strings
+ * and never identity. Descriptions and 16x16 icons are original.
  */
-export type ItemId =
-  | "I001"
-  | "I002"
-  | "I003"
-  | "I004"
-  | "I005"
-  | "I006"
-  | "I007"
-  | "I011"
-  | "I017"
-  | "I018"
-  | "I019"
-  | "I020"
-  | "I022"
-  | "I023"
-  | "I061"
-  | "I062"
-  | "I063"
-  | "I064"
-  | "I065"
-  | "I067"
-  | "I071"
-  | "I077"
-  | "I078"
-  | "I079"
-  | "I080"
-  | "I082"
-  | "I083"
-  | "I121"
-  | "I171"
-  | "I173"
-  | "I175"
-  | "I405"
-  | "I406"
-  | "I407"
-  | "I408"
-  | "I420"
-  | "I421"
-  | "I422"
-  | "I423"
-  | "I425"
-  | "I426"
-  | "I427"
-  | "I428"
-  | "I440"
-  | "I441"
-  | "I442"
-  | "I445";
+/** A production ledger key such as "I001". The content check verifies each one exists. */
+export type ItemId = `I${number}`;
 
 import { paintIcon, type ShapeName } from "./icons";
 
@@ -59,6 +13,8 @@ export interface ItemDefinition {
   stackLimit: number;
   /** Bound items cannot be sold or discarded. */
   bound: boolean;
+  /** Reference value in chits, for source goods. Made goods are priced from their bill. */
+  value?: number;
   description: string;
   icon: readonly string[];
 }
@@ -85,6 +41,7 @@ export const ICON_PALETTE: Readonly<Record<string, string>> = {
 const HAND_MADE: readonly ItemDefinition[] = [
   {
     id: "I001",
+    value: 3,
     name: "Plate Offcut",
     stackLimit: 50,
     bound: false,
@@ -110,6 +67,7 @@ const HAND_MADE: readonly ItemDefinition[] = [
   },
   {
     id: "I002",
+    value: 4,
     name: "Copper Strand",
     stackLimit: 50,
     bound: false,
@@ -135,6 +93,7 @@ const HAND_MADE: readonly ItemDefinition[] = [
   },
   {
     id: "I003",
+    value: 2,
     name: "Linen Patch",
     stackLimit: 50,
     bound: false,
@@ -187,8 +146,23 @@ const HAND_MADE: readonly ItemDefinition[] = [
 
 type Entry = [ItemId, string, ShapeName, [string, string, string], string];
 
+const SOURCE_VALUES: Partial<Record<ItemId, number>> = {
+  I004: 3,
+  I005: 3,
+  I006: 2,
+  I007: 4,
+  I011: 5,
+  I017: 5,
+  I018: 4,
+  I019: 8,
+  I020: 7,
+  I022: 5,
+  I023: 9,
+};
+
 const entries = (stackLimit: number, list: Entry[]): ItemDefinition[] =>
   list.map(([id, name, shape, colours, description]) => ({
+    ...(SOURCE_VALUES[id] ? { value: SOURCE_VALUES[id] } : {}),
     id,
     name,
     stackLimit,
@@ -251,7 +225,301 @@ const UTILITIES = entries(50, [
   ["I442", "Command Junction", "junction", ["G", "g", "y"], "A signal three ways."],
 ]);
 
-export const ITEMS: readonly ItemDefinition[] = [...HAND_MADE, ...MATERIALS, ...KITS, ...UTILITIES];
+type Ware = [ItemId, string, number, ShapeName, [string, string, string], string];
+
+/** Salvage and growth gathered from the ten fields, six to a region. */
+const wares = (list: Ware[]): ItemDefinition[] =>
+  list.map(([id, name, value, shape, colours, description]) => ({
+    id,
+    name,
+    stackLimit: 50,
+    bound: false,
+    value,
+    description,
+    icon: paintIcon(shape, colours),
+  }));
+
+const SOURCE = wares([
+  ["I008", "Kelp Cord", 3, "fiber", ["g", "g", "G"], "A tough strip clipped from a tall frond."],
+  ["I009", "Salt Crystal", 3, "crystal", ["w", "c", "w"], "Sharp white growth off a shelf."],
+  ["I010", "Bladder Pearl", 6, "bead", ["c", "C", "w"], "A soft bead freed from a split pod."],
+  ["I012", "Root Felt", 4, "tuft", ["b", "r", "Y"], "A mat of fine roots, rolled up."],
+  ["I013", "Iron Bloom", 6, "lump", ["O", "r", "o"], "A rusty knuckle of ore that rings."],
+  ["I014", "Graphite Flake", 5, "chips", ["S", "k", "s"], "Greasy black flakes along the grain."],
+  ["I015", "Clay Clod", 4, "lump", ["C", "b", "c"], "Heavy grey clay that takes a glaze."],
+  ["I016", "Quartz Tooth", 7, "crystal", ["l", "s", "w"], "A small clear point from dark rock."],
+  ["I021", "Filter Wool", 5, "tuft", ["w", "c", "w"], "The sealed inner roll of a locker mesh."],
+  ["I024", "Lens Blank", 8, "bead", ["t", "s", "w"], "Unground glass from a projector case."],
+  ["I025", "Cold Wax", 7, "brick", ["l", "s", "w"], "Wax that never softened down there."],
+  ["I026", "Ice Lace", 8, "crystal", ["t", "l", "w"], "A brittle fringe from an overhang."],
+  ["I027", "Blue Salt", 7, "crystal", ["t", "S", "l"], "Crust skimmed from a cold pool."],
+  ["I028", "Seal Hair", 6, "fiber", ["b", "r", "c"], "A tuft left on an empty haulout."],
+  ["I029", "Drift Pine", 6, "ingot", ["b", "r", "Y"], "A sound length of trapped timber."],
+  ["I030", "Cloud Flint", 9, "lump", ["c", "s", "w"], "Milky stone that sparks."],
+  ["I031", "Sulfur Tile", 8, "brick", ["y", "Y", "w"], "Yellow crust from a vent's skirt."],
+  ["I032", "Cinder Ball", 8, "bead", ["C", "k", "O"], "A light black sphere, still warm."],
+  ["I033", "Black Sand", 7, "chips", ["S", "k", "C"], "Heavy grains that follow a magnet."],
+  ["I034", "Pumice Block", 6, "brick", ["c", "C", "w"], "A detached brick that floats badly."],
+  ["I035", "Amber Shard", 10, "gem", ["Y", "b", "y"], "Something tiny is caught inside."],
+  ["I036", "Heat Foil", 11, "sheet", ["l", "s", "w"], "The cool outer skin of a shield."],
+  ["I037", "Mirror Chip", 10, "chips", ["l", "t", "w"], "A glint that answers the lamp."],
+  ["I038", "Tin Flower", 9, "tuft", ["l", "s", "w"], "Petals of tin from a roof gutter."],
+  ["I039", "Prism Thread", 12, "fiber", ["t", "g", "w"], "Grass-fine glass that splits light."],
+  ["I040", "Chime Rod", 11, "shaft", ["y", "Y", "w"], "The silent fork from a resonator."],
+  ["I041", "Pearl Dust", 8, "lump", ["w", "c", "w"], "A pinch of lustre from a cabinet."],
+  ["I042", "Silver Sponge", 10, "tuft", ["l", "s", "w"], "Cut at the speckled margin."],
+  ["I043", "Bog Iron", 9, "lump", ["b", "r", "g"], "Raked from knotted roots."],
+  ["I044", "Peat Brick", 8, "brick", ["b", "r", "Y"], "A loose brown course from a wall."],
+  ["I045", "Seed Resin", 12, "bead", ["Y", "O", "y"], "A slow drop from a hollow trunk."],
+  ["I046", "Reed Bundle", 8, "fiber", ["G", "g", "y"], "Two stems were left standing."],
+  ["I047", "Green Glass", 11, "pane", ["g", "g", "G"], "A rounded pane from the conservatory."],
+  ["I048", "Fossil Pollen", 13, "chips", ["y", "Y", "c"], "Lot-stamped dust from a seed vault."],
+  ["I049", "Dense Ore", 14, "lump", ["S", "k", "s"], "Moored in a sack before cutting."],
+  ["I050", "Spring Wire", 12, "spring", ["l", "s", "w"], "A slack spool from a tensioner."],
+  ["I051", "Hull Ceramic", 12, "brick", ["w", "c", "w"], "Armour tile with its backing intact."],
+  ["I052", "Memory Tile", 16, "brick", ["t", "g", "w"], "A tile with matching index marks."],
+  ["I053", "Clock Oil", 13, "bead", ["b", "r", "Y"], "A tiny etched bottle, sealed."],
+  ["I054", "Brass Shell", 11, "shell", ["y", "Y", "w"], "A meter case with a blue collar."],
+  ["I055", "Star Chalk", 14, "lump", ["w", "c", "w"], "Writes clearly below the light."],
+  ["I056", "Quiet Stone", 15, "lump", ["S", "k", "S"], "Swallows a knock entirely."],
+  ["I057", "Night Fiber", 16, "fiber", ["S", "k", "s"], "A strand the reef had already shed."],
+  ["I058", "Core Slag", 14, "brick", ["r", "k", "O"], "Cooled hexagons from a lost foundry."],
+  ["I059", "Beacon Heart", 20, "gem", ["o", "O", "y"], "The core of a retired buoy."],
+  ["I060", "Dawn Opal", 18, "gem", ["t", "o", "w"], "Colour moves through it like morning."],
+]);
+
+/** Refined stock (I061 to I120) not already listed above. */
+const REFINED = entries(50, [
+  ["I066", "Float Disc", "ring", ["c", "C", "w"], "Recovery gear with a pale centre."],
+  ["I068", "Twisted Rope", "fiber", ["c", "C", "g"], "A climbable braid with a dark tracer."],
+  ["I069", "Mineral Packet", "box", ["c", "C", "g"], "A measured supplement for empty beds."],
+  ["I070", "Air Bladder", "bead", ["o", "O", "w"], "An inflatable pocket for marking cargo."],
+  ["I072", "Grow Mat", "sheet", ["g", "g", "G"], "Root support with watering slots."],
+  ["I073", "Iron Bar", "ingot", ["s", "S", "l"], "Straight stock for heavy frames."],
+  ["I074", "Carbon Brush", "brick", ["S", "k", "s"], "A dark replaceable motor contact."],
+  ["I075", "Glazed Cup", "box", ["g", "g", "w"], "An insulated socket for heating coils."],
+  ["I076", "Clear Disc", "ring", ["t", "s", "w"], "A scratch resistant viewport centre."],
+  ["I081", "Filter Sock", "roll", ["c", "C", "w"], "Catches a visible layer of sediment."],
+  ["I084", "Ground Lens", "bead", ["t", "g", "w"], "Focuses a thin inspection beam."],
+  ["I085", "Cold Seal", "ring", ["t", "S", "l"], "Stays flexible in winter rooms."],
+  ["I086", "Frost Wick", "fiber", ["l", "s", "w"], "Draws cooling through cabinets."],
+  ["I087", "Brine Pellet", "chips", ["t", "S", "w"], "Cold storage consumable, blue flecked."],
+  ["I088", "Warm Lining", "roll", ["o", "O", "y"], "A detachable collar for cold dives."],
+  ["I089", "Pine Slat", "ingot", ["Y", "b", "y"], "A warm surface for cabin furniture."],
+  ["I090", "Strike Stone", "lump", ["s", "S", "w"], "An impact tip for hard seams."],
+  ["I091", "Vent Glaze", "bead", ["y", "b", "w"], "A protective skin for hot parts."],
+  ["I092", "Cinder Core", "bead", ["O", "r", "y"], "Holds a pulse of useful heat."],
+  ["I093", "Magnetic Foot", "brick", ["S", "k", "s"], "Holds equipment to painted hulls."],
+  ["I094", "Porous Brick", "brick", ["c", "C", "w"], "Light wall stock above the tide."],
+  ["I095", "Amber Dial", "dial", ["Y", "b", "y"], "A backlit ring for machine states."],
+  ["I096", "Heat Shroud", "sheet", ["C", "k", "c"], "A folded cover for exposed gear."],
+  ["I097", "Mirror Pair", "pane", ["l", "s", "w"], "Redirects a narrow survey beam."],
+  ["I098", "Solder Reel", "reel", ["l", "s", "w"], "Joins damaged instruments."],
+  ["I099", "Prism Loom", "gem", ["t", "g", "w"], "Routes light round a sharp corner."],
+  ["I100", "Tuning Fork", "prongs", ["l", "s", "w"], "Separates overlapping returns."],
+  ["I101", "Pearl Enamel", "bead", ["w", "c", "w"], "A glossy finish for personal things."],
+  ["I102", "Silver Filter", "sheet", ["l", "s", "w"], "A fine layer that strips odours."],
+  ["I103", "Garden Stake", "shaft", ["G", "g", "y"], "A tall marker for crowded beds."],
+  ["I104", "Peat Pot", "box", ["b", "r", "Y"], "A portable nursery for delicate starts."],
+  ["I105", "Bonding Gum", "lump", ["y", "Y", "w"], "Fixes loose tiles underwater."],
+  ["I106", "Reed Panel", "sheet", ["G", "g", "y"], "A soft divider for shared rooms."],
+  ["I107", "Green Prism", "gem", ["g", "g", "G"], "Sees plant health through glare."],
+  ["I108", "Archive Slide", "pane", ["y", "b", "w"], "Preserves a sample for appraisal."],
+  ["I109", "Ballast Shoe", "ingot", ["S", "k", "s"], "Cuts drift on steep currents."],
+  ["I110", "Return Spring", "spring", ["y", "Y", "w"], "Recentres a moving arm."],
+  ["I111", "Pressure Ring", "ring", ["s", "S", "l"], "Strengthens deep sockets."],
+  ["I112", "Recall Chip", "box", ["t", "S", "w"], "Keeps one pattern through a blackout."],
+  ["I113", "Bearing Grease", "lump", ["Y", "b", "y"], "Extends a service interval."],
+  ["I114", "Brass Ferrule", "ring", ["y", "Y", "w"], "Terminates cable in salt air."],
+  ["I115", "Marking Block", "brick", ["w", "c", "w"], "High contrast signs below the light."],
+  ["I116", "Hush Mount", "box", ["S", "k", "s"], "Keeps motor shake off the beds."],
+  ["I117", "Dark Webbing", "fiber", ["C", "k", "S"], "Low glare straps for watching."],
+  ["I118", "Core Rib", "shaft", ["r", "k", "O"], "Final bracing for deep frames."],
+  ["I119", "Pulse Beacon", "lantern", ["o", "O", "y"], "Guides a return through murk."],
+  ["I120", "Sun Disc", "ring", ["y", "Y", "w"], "A soft halo at depth."],
+]);
+
+type Family = [string, ShapeName, [string, string, string], string];
+
+/** Ten hand tool families of three tiers each, I121 upward. The plain hand lamp is I121. */
+const FAMILIES: readonly Family[] = [
+  ["Hand Lamp", "lantern", ["y", "Y", "y"], "Lights the way ahead"],
+  ["Socket Key", "shaft", ["s", "S", "l"], "Services deck fittings"],
+  ["Salvage Pick", "pick", ["s", "S", "o"], "Opens loose salvage and soft ground"],
+  ["Survey Reel", "reel", ["c", "C", "o"], "Lays a return thread"],
+  ["Sounding Rod", "shaft", ["t", "g", "w"], "Reads deposits nearby"],
+  ["Field Drill", "drill", ["o", "O", "l"], "Opens iron seams and dark rock"],
+  ["Net Wand", "net", ["c", "C", "w"], "Collects drifting stock unharmed"],
+  ["Arc Tongs", "prongs", ["y", "Y", "w"], "Moves hot salvage from range"],
+  ["Signal Paddle", "sheet", ["o", "O", "y"], "Calls and redirects machines"],
+  ["Rescue Hook", "shaft", ["o", "O", "w"], "Draws a floating cache closer"],
+];
+const TIERS = ["", "Watch ", "Abyss "] as const;
+const TOOLS: ItemDefinition[] = FAMILIES.flatMap(([name, shape, colours, job], family) =>
+  TIERS.map((tier, t): ItemDefinition => ({
+    id: `I${121 + family * 3 + t}`,
+    name: `${tier}${name}`,
+    stackLimit: 1,
+    bound: false,
+    description: `${job}. Tier ${t + 1}.`,
+    icon: paintIcon(shape, colours),
+  })),
+).filter((tool) => tool.id !== "I121");
+
+const SUIT_KINDS: readonly [string, [string, string, string], string][] = [
+  ["Courier", ["o", "O", "y"], "Two padded cargo slots; slower turns."],
+  ["Lantern", ["y", "Y", "y"], "Side lights that draw a little more."],
+  ["Anchor", ["s", "S", "l"], "Holds against current; swims slower."],
+  ["Petrel", ["t", "g", "w"], "Quick ascent with less pocket room."],
+  ["Listener", ["g", "g", "G"], "Marks living things; narrower beam."],
+];
+const SUIT_GRADES = ["Shelf", "Reinforced", "Trench"] as const;
+const SUITS: ItemDefinition[] = SUIT_KINDS.flatMap(([kind, colours, trait], k) =>
+  SUIT_GRADES.map((grade, g): ItemDefinition => ({
+    id: `I${151 + k * 3 + g}`,
+    name: `${grade} ${kind} Suit`,
+    stackLimit: 1,
+    bound: false,
+    description: `Rated for pressure band ${g + 1}. ${trait}`,
+    icon: paintIcon("suit", colours),
+  })),
+);
+
+/** Fish of the ten fields, four to a region, I295 upward. */
+export const FISH_NAMES = [
+  "Button Sprat",
+  "Post Perch",
+  "Stripe Dace",
+  "Pocket Sole",
+  "Ribbon Mullet",
+  "Pearl Goby",
+  "Bladder Bream",
+  "Knot Eel",
+  "Chalk Cod",
+  "Shale Skate",
+  "Rust Smelt",
+  "Lamp Loach",
+  "Letter Hake",
+  "Dial Bass",
+  "Paper Ray",
+  "Gasket Carp",
+  "Mitten Char",
+  "Fog Pike",
+  "Rime Minnow",
+  "Lantern Grayling",
+  "Soot Snapper",
+  "Kettle Gar",
+  "Coal Guppy",
+  "Cinder Sole",
+  "Prism Wrasse",
+  "Twin Dory",
+  "Bell Sardine",
+  "Ghost Mackerel",
+  "Garden Carp",
+  "Pollen Dace",
+  "Window Grouper",
+  "Reed Pipefish",
+  "Spring Tuna",
+  "Ballast Cod",
+  "Copper Grenadier",
+  "Tile Turbot",
+  "Opal Herring",
+  "Dusk Flounder",
+  "Beacon Scad",
+  "Crown Coelacanth",
+] as const;
+const FISH_COLOURS: readonly [string, string, string][] = [
+  ["s", "S", "l"],
+  ["g", "g", "G"],
+  ["O", "r", "o"],
+  ["c", "C", "w"],
+  ["t", "S", "w"],
+  ["C", "k", "O"],
+  ["t", "g", "w"],
+  ["b", "r", "Y"],
+  ["y", "Y", "w"],
+  ["S", "k", "t"],
+];
+const FISH: ItemDefinition[] = FISH_NAMES.map((name, i): ItemDefinition => ({
+  id: `I${295 + i}`,
+  name,
+  stackLimit: 20,
+  bound: false,
+  value: 6 + Math.floor(i / 4) * 2,
+  description: "Live stock from the survey net.",
+  icon: paintIcon("fish", FISH_COLOURS[Math.floor(i / 4)]!),
+}));
+
+/** Archive traces, four to a region, I485 upward. */
+export const TRACE_NAMES = [
+  "Punch Card",
+  "Child's Ruler",
+  "Red Ticket",
+  "Gull Stamp",
+  "Kelp Comb",
+  "Ceramic Nest",
+  "Braided Ring",
+  "Borrowed Cup",
+  "Paint Ledger",
+  "Hand Bell",
+  "Survey Nail",
+  "Stone Menu",
+  "Station Directory",
+  "Folded Passport",
+  "Empty Frame",
+  "Spool Label",
+  "Knitted Flag",
+  "Window Scraper",
+  "Snow Globe",
+  "Blue Voucher",
+  "Baked Tile",
+  "Kiln Roster",
+  "Clay Bird",
+  "Cooling Receipt",
+  "Opera Lens",
+  "Velvet Number",
+  "Brass Program",
+  "Silver Cue",
+  "Garden Key",
+  "Root Portrait",
+  "Sap Calendar",
+  "Mud Slipper",
+  "Balance Book",
+  "Spare Minute",
+  "Bell Rope",
+  "Ticket Press",
+  "Dark Postcard",
+  "Chalk Crown",
+  "Window Latch",
+  "Last Address",
+] as const;
+const TRACES: ItemDefinition[] = TRACE_NAMES.map((name, i): ItemDefinition => ({
+  id: `I${485 + i}`,
+  name,
+  stackLimit: 1,
+  bound: true,
+  description: "A trace of the people who were here. Kept for the record.",
+  icon: paintIcon("note", ["w", "C", "c"]),
+}));
+
+/** Machines built from Milestone 3 on. */
+const MACHINES = entries(5, [
+  ["I172", "Tide Wheel", "rotor", ["t", "S", "l"], "Turns with the tide at the landing."],
+]);
+
+export const ITEMS: readonly ItemDefinition[] = [
+  ...HAND_MADE,
+  ...MATERIALS,
+  ...KITS,
+  ...UTILITIES,
+  ...SOURCE,
+  ...REFINED,
+  ...TOOLS,
+  ...SUITS,
+  ...FISH,
+  ...TRACES,
+  ...MACHINES,
+];
 
 const BY_ID = new Map(ITEMS.map((item) => [item.id, item]));
 

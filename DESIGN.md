@@ -45,6 +45,36 @@ The owner answered the M1 handoff with "Run it at 00:00", then "Continue". "Cont
 | Cable and pipe parts stack to 50                                                                       | They are parts, not the ledger's "empty kits"                                           | 5                                | Machine kits still stack to 5                                                                                                     |
 | Wind Crown, Deck Pump, intake, scrubber, condenser and separator machines are not in M2                | Nothing in the M2 scenario uses them; no recipe ships without a working machine         | Placeholder kits                 | The separator rule is tested; the machines come with their systems                                                                |
 
+### 2026-12-24: all remaining milestones in one run (owner: "Finish all the milestones tonight")
+
+The owner replaced the eight separate approval gates with one run through M3 to M8. Revised plan:
+build the milestones in order, each as a playable, tested and pushed slice with its §05 gate tests;
+commit and push after each; report what each leaves out instead of calling its content complete.
+
+- **Rejected:** stopping at each gate (contradicts the instruction); jumping to later milestones
+  first (each depends on the one before).
+- **Consequences:** no human playtest between milestones, so feel problems in diving or crew
+  behaviour carry forward. Full content counts (600 items, 250 story beats, about 1,050 ambient
+  lines) and a signed native build are not tonight's work.
+- **Public repository:** ledger names and numbers are adopted as content; dialogue and story prose
+  are written new rather than copied from the brief.
+
+### 2026-12-24: Milestone 3 choices
+
+| Choice                                                                                      | Why                                                                   | Alternative rejected             | Consequence                                                                             |
+| ------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- | -------------------------------- | --------------------------------------------------------------------------------------- |
+| One cell of depth reads as one metre; the sea is 96 x 660 cells                             | §12 gives field depths in tiles                                       | A separate depth scale           | B10 ends at the bedrock floor                                                           |
+| Terrain is generated from the seed; only dug cells and switches are stored                  | Returning to a changed cave costs nothing and unloading loses nothing | Saving generated chunks          | Generator changes would reshape old saves; M7 must version the generator                |
+| A route 5 cells wide is cut through all ten fields after every set piece                    | Connectivity holds by construction for any seed                       | Checking and retrying generation | No field can be sealed; side rooms hold the gated finds                                 |
+| Loan suit, pick and reel stand in for anything not owned; the best item in the pack is used | A first dive should not need a shopping trip                          | Equip slots                      | No equipment screen                                                                     |
+| Swimming is eight directions at a steady speed; the kick is optional                        | No rapid presses (§05 accessibility)                                  | Stroke rhythm                    | Cold and cargo, not reflexes, set the pressure                                          |
+| The way-home estimate searches water already seen and adds a quarter                        | An estimate that assumes unseen water would lie                       | Straight line distance           | "Way home unsure" until a way has been seen, and always in the Exchange's quiet zone    |
+| A rescue costs an hour and bundles only this dive's salvage at the last safe spot           | §05 keep tools and records; losing them would end a save              | Losing the pack                  | Bundles stay until fetched                                                              |
+| The kiln and precision table draw the ledger's 8 and 5 units a minute, only while worked    | §13.5                                                                 | Cutting the kiln to fit one bank | One bank moves 6, so the kiln needs a second bank or the tide wheel; inspection says so |
+| The kiln and tide wheel sit on the far side of the broken cable                             | The repair comes first                                                | A separate supply                | Mend the fan cable before firing anything                                               |
+| Socket key, net wand and signal paddle have items but no recipes yet                        | No recipe ships without a working tool                                | Craftable placeholders           | They return with wear (M5), brood tanks (M4) and the town skiff (M6)                    |
+| Under water the build, inspect and overlay keys mean anchor, sounding and chart             | No new keys to learn beyond M                                         | Separate dive bindings           | The hint line changes below the surface                                                 |
+
 ### 2026-12-24: title
 
 Rig Bottom is retained until the owner picks another. Alternatives: **Window on the Shelf**
@@ -107,8 +137,10 @@ enforces it. `Session` owns the world, command queue, fixed scheduler and subscr
 | Boat landing |        36 |   66–86 |
 
 Ladders: column 39 (9, 16, 23, 30) and column 69 (16, 23, 30, 36). Spawn column 31, weather deck.
-Crate 34, habitation switch 43 and lamp 44, locker 51 (Works), beacon switch 48. Locked dive gates
-at columns 65 and 87 close the water edge until M3.
+Crate 34, habitation switch 43 and lamp 44, locker 51 (Works), beacon switch 48. The west gate at
+column 65 is the dive gate; the east gate at 87 stays locked for the town boat (M6). M3 added a kiln
+on the weather deck (column 73), a precision table in habitation (35) and a tide wheel mount at the
+landing's east end (81).
 
 ## The Milestone 2 station (authored in `src/content/station.ts`)
 
@@ -129,10 +161,32 @@ Simulation modules: `atmosphere`, `thermal`, `fluids`, `networks`, `automation` 
 rules with no knowledge of the rig; `station` holds state, the step, work orders, inspection and
 the audit.
 
+## The sea (authored in `src/content/sea.ts` and `src/sim/dive/layout.ts`)
+
+| Field                   | Depth (m) | Band | Navigation challenge                                    |
+| ----------------------- | --------- | ---- | ------------------------------------------------------- |
+| B01 The Apron           | 0-40      | 1    | A gentle upward current                                 |
+| B02 Bell Kelp           | 41-90     | 1    | Kelp snags moving cargo; pale roots mark the clear lane |
+| B03 Rust Steps          | 91-140    | 1    | Hurrying raises silt; holding still clears it           |
+| B04 The Sorting House   | 141-200   | 2    | A shutter on two circuits, and a narrow way over it     |
+| B05 Blue Attic          | 201-255   | 2    | Cold builds; warm grilles and a lined suit answer it    |
+| B06 The Kiln Yards      | 256-320   | 2    | Vents pulse on a count; rock shields                    |
+| B07 Glass Arcade        | 321-385   | 2    | Glass dead ends; bolts mark real ways; a turning mirror |
+| B08 Orchard Under Glass | 386-460   | 3    | Root screens, or the trellis round them                 |
+| B09 Counterweight City  | 461-550   | 3    | Two lifts on different counts, each with a brake        |
+| B10 The Unlit Exchange  | 551-660   | 3    | A quiet zone: no estimate, no sounding, only the line   |
+
+Each field has a landmark, at least one shelter, six finds (one of each guaranteed near the way in),
+four fish to note and four archive traces. Suits are rated to 150 m (band 1), 395 m (band 2) and the
+floor (band 3); each grade is built from stock the grade below can reach.
+
+Simulation: `src/sim/dive/layout.ts` (authored shape for a seed), `terrain.ts` (generation and
+edits) and `dive.ts` (the diver). The rig keeps simulating while the diver is away.
+
 ## Movement and input rules
 
 Walk 92, climb 64, ground accel 780, braking 950, gravity 680, terminal 230, hop 140 px/s. Hitbox
-10 × 23. Coyote and buffer 6 ticks. The hop peaks about 13 px: cosmetic by design, never enough to
+10 × 23. Under water: swim 80 px/s (suits vary), accel 420, drag 300, hitbox 12 x 14. Coyote and buffer 6 ticks. The hop peaks about 13 px: cosmetic by design, never enough to
 clear a cell or pass a hatch.
 
 - Left + right is neutral; up + down is neutral.
@@ -149,6 +203,7 @@ clear a cell or pass a hatch.
 | Hand press, workbench          | Paused                                                 |
 | Inspection, station overview   | Paused; "Run a minute" advances it                     |
 | Build mode                     | Paused for planning                                    |
+| Dive planner, chart            | Paused                                                 |
 | Pause menu, settings, controls | Paused; warnings stay readable                         |
 | Window blurred or tab hidden   | Paused; held input cleared; pending transfer cancelled |
 
@@ -188,6 +243,21 @@ clear a cell or pass a hatch.
 | §06 reference fixtures, long closed room replay                     | Done                                                 |
 | Sever, drain storage, restart by hand, block drain, cap leak        | Done (tests)                                         |
 | Real hardware                                                       | Not tested                                           |
+
+## Milestone 3 gate
+
+| Requirement (§05)                                                                                               | State                                                                 |
+| --------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| Open landing, tether, loan gear, pressure bands, dive meter                                                     | Done                                                                  |
+| Current previews                                                                                                | Currents are drawn as moving streaks; the planner names known hazards |
+| Digging, terrain mutation, salvage hauling, emergency return                                                    | Done                                                                  |
+| Discovery map kept for the session                                                                              | Done (chart)                                                          |
+| First three fields end to end, then all ten                                                                     | Done                                                                  |
+| Resource tables, gateways, shelters, a noncombat challenge per field                                            | Done                                                                  |
+| Several seeds, boundary tunnel, negative chunk indices, full pack, interrupted generation, rescue with no cargo | Tests                                                                 |
+| Return to a changed cave, recover a marked bundle, surface with something that changes a rig decision           | Tests: bundle recovery; sea iron fired in the kiln; tide wheel        |
+| Pressure warning readable without sound                                                                         | Text and caption                                                      |
+| No hostile pursuit or bosses                                                                                    | None                                                                  |
 
 ## Baseline and verification
 

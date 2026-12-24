@@ -3,11 +3,19 @@
  */
 import { DECK, type DeckPlan, type FixtureSpec } from "../content/deck";
 import type { ItemId } from "../content/items";
-import { SPARES, STRAINER_BUNDLE, STRAINER_CYCLE } from "../content/station";
+import { SPARES, STRAINER_BUNDLE, STRAINER_CYCLE, TIDE_MOUNT } from "../content/station";
 import { REPAIR_PARTS } from "../content/utilities";
 import { clamp } from "../core/math";
 import { asTick, TILE_SUB, type Tick } from "../core/units";
 import { CalendarClock, DUSK_MINUTE, type CalendarEvent } from "./calendar";
+import {
+  abandon,
+  createDiveState,
+  startDive,
+  stepDive,
+  type DiveEvent,
+  type DiveState,
+} from "./dive/dive";
 import { buildDeckGrid } from "./grid/buildGrid";
 import type { Grid } from "./grid/Grid";
 import { focusTarget, reachable } from "./interaction/interaction";
@@ -39,6 +47,7 @@ import {
   queueRepair,
   queueRotate,
   startCraft,
+  stationFixtureId,
   stationTargets,
   stopCraft,
   togglePedalling,
@@ -58,6 +67,14 @@ export const OVERRIDE_STEPS = 60 * 5;
 const MAX_TRACE = 100;
 const MAX_DELAY = 100;
 const CASK_RAIN = 600;
+/** The west gate at the landing is the way down. */
+export const DIVE_GATE = "gate.west";
+/** A rescue takes an hour of station time. */
+export const RESCUE_MINUTES = 60;
+/** Where the figure steps out of the water. */
+const SURFACE_SPOT = { column: 67, floorRow: 36 };
+/** Away from every room, so nobody is breathing or opening doors. */
+const AWAY: StepContext["player"] = { x: -100, y: 0, mode: "ground" };
 
 export interface TickInput extends MoveIntent {
   /** Pressed this tick. */
@@ -66,6 +83,10 @@ export interface TickInput extends MoveIntent {
   interactTarget?: string;
   /** Toggle the hand lamp. */
   lamp: boolean;
+  /** Below the water: set an anchor. */
+  anchor?: boolean;
+  /** Below the water: sound the rock around you. */
+  scan?: boolean;
 }
 
 export const IDLE_INPUT: Readonly<TickInput> = Object.freeze({
@@ -96,11 +117,19 @@ export type WorldEvent =
   | { type: "order_queued" }
   | { type: "craft_started"; output: ItemId }
   | { type: "salvage_caught"; item: ItemId }
+  | DiveEvent
+  | { type: "planner_opened" }
   | { type: "rejected"; reason: RejectKey; target?: string; part?: ItemId }
   | { type: "transfer"; receipt: Receipt; command: InventoryCommand };
 
+export type Place = "rig" | "sea";
+
 export interface World {
   tick: Tick;
+  /** Seeds everything generated: the sea below and the weather. */
+  readonly seed: number;
+  place: Place;
+  dive: DiveState;
   readonly deck: DeckPlan;
   readonly grid: Grid;
   readonly calendar: CalendarClock;
@@ -111,7 +140,7 @@ export interface World {
   focusId: string | null;
 }
 
-export function createWorld(deck: DeckPlan = DECK): World {
+export function createWorld(deck: DeckPlan = DECK, seed = 6): World {
   let inventory = createInventory({
     containers: [
       { id: "pack", size: 12 },
@@ -128,6 +157,9 @@ export function createWorld(deck: DeckPlan = DECK): World {
 
   return {
     tick: asTick(0),
+    seed,
+    place: "rig",
+    dive: createDiveState(seed),
     deck,
     grid: buildDeckGrid(deck),
     calendar: new CalendarClock(),
@@ -211,10 +243,26 @@ function interact(world: World, target: FixtureSpec | undefined): WorldEvent {
         container: (target.container ?? target.kind) as ContainerId,
       };
     case "gate":
+      if (target.id === DIVE_GATE) return { type: "planner_opened" };
       return { type: "rejected", reason: "locked", target: target.id };
     case "press":
     case "bench":
+    case "kiln":
+    case "precision":
       return { type: "station_opened", station: target.kind };
+    case "mount": {
+      const tide = world.station.devices.find((d) => d.kind === "tide");
+      if (tide) return { type: "inspect_opened", target: tide.id };
+      const plan = queueBuild(
+        world.station,
+        world.inventory,
+        "I172",
+        TIDE_MOUNT.x,
+        TIDE_MOUNT.y,
+        0,
+      );
+      return planned(plan, target.id, "I172");
+    }
     case "door":
     case "lever":
     case "machine":
@@ -242,6 +290,7 @@ function dawn(world: World): WorldEvent[] {
 }
 
 export function stepContext(world: World): StepContext {
+  if (world.place !== "rig") return { player: AWAY, lampSwitch: world.devices.lamp };
   const { x, y, mode } = workerOf(world);
   return { player: { x, y, mode }, lampSwitch: world.devices.lamp };
 }
@@ -255,11 +304,75 @@ export function standingInWater(world: World): boolean {
   return (world.station.water[cell] ?? 0) >= WADING_MARKS;
 }
 
+function surface(world: World): void {
+  world.place = "rig";
+  world.dive.diver = null;
+  world.motion = spawnMotion(SURFACE_SPOT.column, SURFACE_SPOT.floorRow);
+}
+
+/** Time passes while the figure is away: the station keeps running and the days turn. */
+export function advanceOffscreen(world: World, minutes: number): WorldEvent[] {
+  const events: WorldEvent[] = [];
+  const context: StepContext = { player: AWAY, lampSwitch: world.devices.lamp };
+  for (let i = 0; i < minutes; i += 1) {
+    for (let step = 0; step < 5; step += 1) {
+      events.push(...environmentStep(world.station, context, world.deck.width));
+    }
+    const calendar = world.calendar.advanceMinute();
+    events.push(...calendar);
+    if (calendar.some((e) => e.type === "phase_changed" && e.phase === "dawn"))
+      events.push(...dawn(world));
+  }
+  return events;
+}
+
+/** A rescue keeps tools and records; this dive's salvage waits where the diver was. */
+function rescue(world: World, reason: "air" | "pressure" | "called"): WorldEvent[] {
+  const before = world.dive.caches.length;
+  world.inventory = abandon(world.dive, world.inventory);
+  const events: WorldEvent[] = [{ type: "rescued", reason }];
+  if (world.dive.caches.length > before) events.push({ type: "cache_left" });
+  surface(world);
+  events.push(...advanceOffscreen(world, RESCUE_MINUTES));
+  return events;
+}
+
+function stepSea(world: World, input: TickInput): WorldEvent[] {
+  const events: WorldEvent[] = [];
+  const result = stepDive(world.dive, world.inventory, input, world.tick);
+  world.inventory = result.inventory;
+  events.push(...result.events);
+  if (world.devices.handLamp && !carriesHandLamp(world)) events.push(toggle(world, "handLamp"));
+  if (result.outcome === "surfaced") {
+    surface(world);
+    events.push({ type: "surfaced" });
+  } else if (result.outcome) events.push(...rescue(world, result.outcome));
+  return events;
+}
+
 /** One 60 Hz motion tick. */
 export function stepWorld(world: World, input: TickInput): WorldEvent[] {
   world.tick = asTick(world.tick + 1);
   const events: WorldEvent[] = [];
+  if (world.place === "sea") {
+    world.focusId = null;
+    events.push(...stepSea(world, input));
+  } else events.push(...stepRig(world, input));
 
+  if (world.tick % ENV_TICKS === 0) {
+    events.push(...environmentStep(world.station, stepContext(world), world.deck.width));
+  }
+
+  const calendar = world.calendar.onTick(world.tick);
+  events.push(...calendar);
+  if (calendar.some((e) => e.type === "phase_changed" && e.phase === "dawn"))
+    events.push(...dawn(world));
+  return events;
+}
+
+/** The figure on the rig: walking, interacting and working. */
+function stepRig(world: World, input: TickInput): WorldEvent[] {
+  const events: WorldEvent[] = [];
   const moved = stepMotion(
     world.motion,
     { ...input, wading: standingInWater(world) },
@@ -287,14 +400,6 @@ export function stepWorld(world: World, input: TickInput): WorldEvent[] {
   const work = advanceWork(world.station, world.inventory, workerOf(world));
   world.inventory = work.inventory;
   events.push(...work.events);
-  if (world.tick % ENV_TICKS === 0) {
-    events.push(...environmentStep(world.station, stepContext(world), world.deck.width));
-  }
-
-  const calendar = world.calendar.onTick(world.tick);
-  events.push(...calendar);
-  if (calendar.some((e) => e.type === "phase_changed" && e.phase === "dawn"))
-    events.push(...dawn(world));
   return events;
 }
 
@@ -314,13 +419,33 @@ export type StationCommand =
   | { kind: "setDelay"; device: string; delay: number }
   | { kind: "operate"; target: string };
 
+export type DiveCommand = { kind: "dive" } | { kind: "rescue" };
+
 export type WorldCommand =
-  InventoryCommand | StationCommand | { kind: "devAdvanceToDusk" } | { kind: "devReset" };
+  | InventoryCommand
+  | StationCommand
+  | DiveCommand
+  | { kind: "devAdvanceToDusk" }
+  | { kind: "devReset" };
 
 export type ApplyResult =
   { ok: true; events: WorldEvent[] } | { ok: false; reason: RejectKey; events: WorldEvent[] };
 
 const INVENTORY_KINDS = ["move", "quickTransfer", "takeAll", "split", "assignQuick"] as const;
+
+/** Below the water only the pack is to hand. */
+const packOnly = (command: InventoryCommand): boolean => {
+  switch (command.kind) {
+    case "assignQuick":
+      return true;
+    case "split":
+      return command.from.container === "pack";
+    case "move":
+      return command.from.container === "pack" && command.to.container === "pack";
+    default:
+      return false;
+  }
+};
 
 const isInventory = (command: WorldCommand): command is InventoryCommand =>
   (INVENTORY_KINDS as readonly string[]).includes(command.kind);
@@ -379,14 +504,14 @@ function applyStation(world: World, command: StationCommand): ApplyResult {
       cancelOrder(station, command.order);
       return accept();
     case "craft": {
-      if (!inReach(world, `${command.station}.works`)) return refuse("too_far");
+      if (!inReach(world, stationFixtureId(command.station))) return refuse("too_far");
       const result = startCraft(station, world.inventory, command.station, command.output);
       if (!result.ok) return refuse(result.reason);
       world.inventory = result.inventory;
       return accept({ type: "craft_started", output: command.output });
     }
     case "cancelCraft": {
-      if (!inReach(world, `${command.station}.works`)) return refuse("too_far");
+      if (!inReach(world, stationFixtureId(command.station))) return refuse("too_far");
       const result = stopCraft(station, world.inventory, command.station);
       if (!result.ok) return refuse(result.reason);
       world.inventory = result.inventory;
@@ -445,6 +570,18 @@ export function applyCommand(world: World, command: WorldCommand): ApplyResult {
     world.motion = spawnMotion(world.deck.spawn.column, world.deck.spawn.floorRow);
     return { ok: true, events: [] };
   }
+  if (command.kind === "dive") {
+    if (world.place !== "rig" || !inReach(world, DIVE_GATE)) return refuse("too_far");
+    startDive(world.dive, world.inventory);
+    world.place = "sea";
+    return accept({ type: "dived" });
+  }
+  if (command.kind === "rescue") {
+    if (world.place !== "sea") return refuse("nothing_here");
+    return { ok: true, events: rescue(world, "called") };
+  }
+  if (world.place !== "rig" && !(isInventory(command) && packOnly(command)))
+    return refuse("too_far");
   if (!isInventory(command)) return applyStation(world, command);
 
   const targets = worldTargets(world);

@@ -42,3 +42,18 @@ export function createStream(
     state: () => state,
   };
 }
+
+/**
+ * A fast hash of a cell for terrain generation: the same seed, place and salt always give the same
+ * value in [0, 1).
+ */
+export function hashCell(seed: number, x: number, y: number, salt = 0): number {
+  let h = Math.imul(seed ^ 0x9e3779b9, 0x85ebca6b);
+  h = Math.imul(h ^ x, 0xc2b2ae35);
+  h = Math.imul(h ^ y, 0x27d4eb2f);
+  h = Math.imul(h ^ salt, 0x165667b1);
+  h ^= h >>> 15;
+  h = Math.imul(h, 0x2c1b3c6d);
+  h ^= h >>> 13;
+  return (h >>> 0) / 4294967296;
+}

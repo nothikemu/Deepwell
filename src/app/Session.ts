@@ -49,6 +49,8 @@ export class Session {
   };
   /** Motion before the latest tick, for render interpolation. */
   previousMotion: MotionState;
+  /** The diver's position before the latest tick, or null on the rig. */
+  previousDiver: { x: number; y: number } | null = null;
   fault: Fault | null = null;
 
   private readonly check: boolean;
@@ -88,6 +90,7 @@ export class Session {
     this.scheduler.markResumed();
     // Interpolating from before the pause would draw one tick backwards.
     this.previousMotion = this.world.motion;
+    this.previousDiver = null;
   }
 
   subscribe(listener: SessionListener): () => void {
@@ -118,6 +121,8 @@ export class Session {
       }
     }
     this.previousMotion = this.world.motion;
+    const diver = this.world.dive.diver;
+    this.previousDiver = diver ? { x: diver.x, y: diver.y } : null;
     if (this.record && !isIdle(input)) this.log.inputs.set(tick, { ...input });
     try {
       this.wrap(stepWorld(this.world, input), "sim", records);
@@ -169,9 +174,13 @@ export class Session {
 
   /** Everything gameplay-relevant, for determinism checks. */
   snapshot() {
-    const { tick, calendar, motion, inventory, devices, station, focusId } = this.world;
+    const { tick, seed, place, dive, calendar, motion, inventory, devices, station, focusId } =
+      this.world;
     return structuredClone({
       tick,
+      seed,
+      place,
+      dive,
       calendar: calendar.snapshot(),
       motion,
       inventory,
@@ -217,4 +226,6 @@ const isIdle = (input: TickInput): boolean =>
   !input.down &&
   !input.hop &&
   !input.interact &&
-  !input.lamp;
+  !input.lamp &&
+  !input.anchor &&
+  !input.scan;

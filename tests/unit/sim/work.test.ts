@@ -284,8 +284,7 @@ describe("targets", () => {
     expect(ids).toEqual(
       expect.arrayContaining(["fan.aft", "gauge.aft", "dynamo.works", "press.works"]),
     );
-    expect(targets.every((t) => t.floorRow === 30 || t.floorRow === 23 || t.floorRow === 36)).toBe(
-      true,
-    );
+    // Weather deck, habitation, works and landing: every target stands on a walkable floor.
+    expect(targets.every((t) => [16, 23, 30, 36].includes(t.floorRow))).toBe(true);
   });
 });

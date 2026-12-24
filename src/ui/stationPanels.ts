@@ -1,6 +1,6 @@
 /** The station's panels: crafting, inspection, the overview and the build bar. */
 import { getItem, type ItemId } from "../content/items";
-import { recipeSeconds, STATION_NAMES } from "../content/recipes";
+import { recipeFor, recipeSeconds, STATION_NAMES } from "../content/recipes";
 import { placeableFor } from "../content/utilities";
 import { countItem, type InventoryState } from "../sim/inventory/inventory";
 import { alerts, delaySeconds, inspect, RANK_NAMES } from "../sim/station/inspect";
@@ -58,11 +58,9 @@ export function renderRecipes(
 export function craftDetail(station: StationState, id: string): string {
   if (!id.startsWith("r:")) return "";
   const item = getItem(id.slice(2) as ItemId);
-  const recipe = searchRecipes("press", "")
-    .concat(searchRecipes("bench", ""))
-    .find((r) => r.output === item.id);
+  const recipe = recipeFor(item.id);
   if (!recipe) return "";
-  const busy = station.crafting[recipe.station === "press" ? "press" : "bench"];
+  const busy = station.crafting[recipe.station === "install" ? "bench" : recipe.station];
   return `${item.description} ${recipeSeconds(recipe)} seconds of work at the ${STATION_NAMES[recipe.station].toLowerCase()}.${busy ? " Finish or cancel the current job first." : ""}`;
 }
 
@@ -74,7 +72,7 @@ export function renderCraft(
   onSearch: (query: string, list: HTMLElement) => void,
 ): void {
   panel.classList.add("craft");
-  panel.append(el("h2", "", station === "press" ? "Hand press" : "Workbench"));
+  panel.append(el("h2", "", STATION_NAMES[station]));
   const job = kit.station.crafting[station];
   if (job) {
     const done = Math.floor((job.progress * 100) / job.total);

@@ -269,7 +269,7 @@ function deckFittings(kit: Kit): void {
     });
   }
   // Scattered salvage, so the deck looks used.
-  kit.tile([0.9, 0.75, 0.7], "crate", { x: 74, y: floor + 0.37, z: -2 });
+  kit.tile([0.9, 0.75, 0.7], "crate", { x: 76.4, y: floor + 0.37, z: -2 });
   kit.box([1.1, 0.12, 0.5], kit.steel(0x73808a), { x: 77.6, y: floor + 0.06, z: -1.7, ry: 0.3 });
   kit.batch.add(new THREE.TorusGeometry(0.3, 0.09, 6, 14), kit.mats.surface("rope"), {
     x: 79,

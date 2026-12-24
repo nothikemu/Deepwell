@@ -12,6 +12,7 @@ import { loadSettings, storeSettings } from "../platform/web/preferences";
 import type { Settings } from "../platform/settings";
 import { chunkOfCell, CHUNK_SIZE } from "../sim/grid/chunks";
 import { activeWork } from "../sim/station/work";
+import { gearOf } from "../sim/dive/dive";
 import {
   ENV_TICKS,
   IDLE_INPUT,
@@ -76,7 +77,27 @@ function cueFor(event: WorldEvent): CueId | null {
       return "deny";
     case "station_opened":
     case "inspect_opened":
+    case "planner_opened":
+    case "cache_recovered":
+    case "trace_found":
+    case "sounded":
       return "crate";
+    case "dived":
+    case "surfaced":
+      return "land";
+    case "stroke":
+      return "step";
+    case "mined":
+      return "transfer";
+    case "switch_set":
+    case "anchor_set":
+      return "switch";
+    case "dive_warning":
+    case "dive_refused":
+    case "snagged":
+    case "scalded":
+    case "rescued":
+      return "deny";
     default:
       return null;
   }
@@ -198,7 +219,8 @@ export async function createGame(root: HTMLElement, restart: () => void): Promis
       }
       if (event.button === 2) return input.press("back");
       if (event.button !== 0 || !point) return;
-      const id = view.pickAt(point);
+      // Below, a click is the same as the interact key.
+      const id = session.world.place === "sea" ? "sea" : view.pickAt(point);
       if (!id) return;
       pointerTarget = id;
       input.source = "pointer";
@@ -217,7 +239,8 @@ export async function createGame(root: HTMLElement, restart: () => void): Promis
         }
         return;
       }
-      view.canvas.style.cursor = point && view.pickAt(point) ? "pointer" : "default";
+      const target = point && session.world.place === "rig" ? view.pickAt(point) : null;
+      view.canvas.style.cursor = target ? "pointer" : "default";
     },
     { signal: listeners.signal },
   );
@@ -268,9 +291,15 @@ export async function createGame(root: HTMLElement, restart: () => void): Promis
         console.warn("stepped", session.fault, session.world.station.ledger);
       }
     }
-    if (!ui.isOpen) {
+    if (!ui.isOpen && session.world.place === "sea") {
+      // Below, the build and inspect keys go to the diver as anchor and sounding.
       if (input.takePressed("inventory")) ui.openItems(null);
       else if (input.takePressed("back") || input.takePressed("pause")) ui.openPause();
+      else if (input.takePressed("chart") || input.takePressed("overlay")) ui.openChart();
+    } else if (!ui.isOpen) {
+      if (input.takePressed("inventory")) ui.openItems(null);
+      else if (input.takePressed("back") || input.takePressed("pause")) ui.openPause();
+      else if (input.takePressed("chart")) ui.openChart();
       else if (input.takePressed("inspect")) ui.inspectFocus();
       else if (input.takePressed("build")) ui.openBuild();
       else {
@@ -288,6 +317,7 @@ export async function createGame(root: HTMLElement, restart: () => void): Promis
   const sample = (_tick: Tick): TickInput => {
     const target = pointerTarget;
     pointerTarget = null;
+    const below = session.world.place === "sea";
     return {
       ...IDLE_INPUT,
       left: input.isHeld("left"),
@@ -297,7 +327,9 @@ export async function createGame(root: HTMLElement, restart: () => void): Promis
       hop: input.takePressed("hop"),
       interact: input.takePressed("interact") || target !== null,
       lamp: input.takePressed("lamp"),
-      ...(target ? { interactTarget: target } : {}),
+      ...(below && input.takePressed("build") ? { anchor: true } : {}),
+      ...(below && input.takePressed("inspect") ? { scan: true } : {}),
+      ...(target && !below ? { interactTarget: target } : {}),
     };
   };
 
@@ -338,7 +370,11 @@ export async function createGame(root: HTMLElement, restart: () => void): Promis
     const floor = DECK.floors.find(
       (f) => f.row * TILE_SUB === motion.y && column >= f.from && column <= f.to,
     );
+    const diver = session.world.dive.diver;
     const data: Record<string, string> = {
+      place: session.world.place,
+      depth: diver ? String(Math.floor(diver.y / TILE_SUB)) : "",
+      air: diver ? String(Math.ceil(diver.air / 100)) : "",
       floor: floor?.id ?? "",
       column: String(column),
       mode: motion.mode,
@@ -438,6 +474,15 @@ export async function createGame(root: HTMLElement, restart: () => void): Promis
       time,
       reducedMotion: settings.reducedMotion,
       showGrid,
+      sea:
+        world.place === "sea"
+          ? {
+              dive: world.dive,
+              previous: session.paused ? null : session.previousDiver,
+              suit: gearOf(world.inventory).suit,
+              lampTier: gearOf(world.inventory).lamp,
+            }
+          : null,
     });
     reached = false;
     ui.update(dt, {

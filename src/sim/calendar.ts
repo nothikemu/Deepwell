@@ -42,6 +42,11 @@ export class CalendarClock {
     return this.stepMinute();
   }
 
+  /** One calendar minute on its own, for time that passes away from the deck. */
+  advanceMinute(): CalendarEvent[] {
+    return this.stepMinute();
+  }
+
   /** Development clock check: walk forward to a minute, firing each boundary once. */
   advanceTo(minute: number): CalendarEvent[] {
     const events: CalendarEvent[] = [];

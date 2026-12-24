@@ -4,6 +4,7 @@
  * hues kept for things that mean something.
  */
 import { PixelCanvas } from "./pixels";
+import { ATLAS_SIZE, paintRockAtlas } from "./rocks";
 
 export const PALETTE = {
   waterDark: "#101C30",
@@ -50,6 +51,7 @@ const GLYPHS: Record<string, readonly string[]> = {
   H: ["101", "101", "111", "101", "101"],
   I: ["111", "010", "010", "010", "111"],
   L: ["100", "100", "100", "100", "111"],
+  O: ["010", "101", "101", "101", "010"],
   S: ["011", "100", "010", "001", "110"],
   T: ["111", "010", "010", "010", "010"],
   V: ["101", "101", "101", "101", "010"],
@@ -492,6 +494,19 @@ export const TEXTURES = {
       c.rect(4, 8, 3, 4, P.canvasLight);
     },
   },
+  boatSign: {
+    width: 40,
+    height: 16,
+    paint: (c) => {
+      c.fill(P.canvasLight);
+      c.rect(1, 1, 38, 14, P.signalRed);
+      drawText(c, "BOAT", 12, 2, P.canvasLight);
+      drawText(c, "GATE", 12, 9, P.canvasLight);
+      c.rect(3, 3, 5, 5, P.canvasLight);
+      c.rect(4, 4, 3, 3, P.signalRed);
+      c.rect(4, 8, 3, 4, P.canvasLight);
+    },
+  },
   baySign: {
     width: 40,
     height: 9,
@@ -635,6 +650,12 @@ export const TEXTURES = {
         c.px(7.5 + Math.sin(a) * 5, 7.5 - Math.cos(a) * 5, P.steelDark);
       }
     },
+  },
+  rockAtlas: {
+    width: ATLAS_SIZE,
+    height: ATLAS_SIZE,
+    normal: 1.3,
+    paint: paintRockAtlas,
   },
 } satisfies Record<string, TextureSpec>;
 

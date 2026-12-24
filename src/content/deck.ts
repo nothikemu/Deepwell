@@ -36,7 +36,10 @@ export type FixtureKind =
   | "door"
   | "lever"
   | "machine"
-  | "segment";
+  | "segment"
+  | "kiln"
+  | "precision"
+  | "mount";
 
 export interface FixtureSpec {
   id: string;

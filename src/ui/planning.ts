@@ -181,7 +181,8 @@ export function searchRecipes(station: CraftStation, query: string): Recipe[] {
   const matches = (id: ItemId) => getItem(id).name.toLowerCase().includes(wanted);
   return RECIPES.filter(
     (r) =>
-      (station === "press" ? r.station === "press" : r.station !== "press") &&
+      // Installation work is done at the workbench.
+      (r.station === "install" ? "bench" : r.station) === station &&
       (!wanted || matches(r.output) || r.inputs.some(([id]) => matches(id))),
   );
 }

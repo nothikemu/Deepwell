@@ -22,6 +22,11 @@ export const BANK_CAPACITY = 600 * PARTS_PER_UNIT;
 export const BANK_TRANSFER = perStep(6);
 export const DYNAMO_OUTPUT = perStep(5);
 export const FAN_DEMAND = perStep(2);
+export const KILN_DEMAND = perStep(8);
+export const PRECISION_DEMAND = perStep(5);
+export const TIDE_OUTPUT = perStep(16);
+/** Calendar minutes of each running and slack half of the tide. */
+export const TIDE_MINUTES = 90;
 export const LAMP_DEMAND = perStep(0.2);
 /** Marks of air a running fan moves each step. */
 export const FAN_FLOW = 300;
@@ -111,8 +116,21 @@ export interface Vent extends Base {
   kind: "vent";
   open: boolean;
 }
+/** A powered bench: draws only while someone works a job on it. */
+export interface Bench extends Base {
+  kind: "kiln" | "precision";
+  rank: number;
+  powered: boolean;
+  since: number;
+}
+export interface Tide extends Base {
+  kind: "tide";
+  /** The tide is running through it just now. */
+  turning: boolean;
+}
 
-export type Device = Bank | Dynamo | Fan | Lamp | Gauge | Tank | Fixed | Vent;
+export type Device = Bank | Dynamo | Fan | Lamp | Gauge | Tank | Fixed | Vent | Bench | Tide;
+export type CraftStation = "press" | "bench" | "kiln" | "precision";
 
 export type Order = {
   id: number;
@@ -172,7 +190,9 @@ export interface StationState {
   openings: { doors: string[]; hatches: string[] };
   debt: { faces: Int32Array; ports: Int32Array; heat: Int32Array };
   ledger: Ledger;
-  crafting: { press: Job | null; bench: Job | null };
+  crafting: Record<CraftStation, Job | null>;
+  /** The powered bench someone is working at, if any. */
+  attending: "kiln" | "precision" | null;
   orders: Order[];
   nextId: number;
   /** Bumped whenever anything is laid, removed or switched. */
@@ -254,6 +274,12 @@ export function createDevice(spec: DeviceSpec): Device {
       return { kind: spec.kind, id, x, y, w: 1, h: 1 };
     case "vent":
       return { kind: "vent", id, x, y, w: 1, h: 1, open: true };
+    case "kiln":
+      return { kind: "kiln", id, x, y, w: 3, h: 3, rank: 2, powered: false, since: 1000 };
+    case "precision":
+      return { kind: "precision", id, x, y, w: 3, h: 2, rank: 2, powered: false, since: 1000 };
+    case "tide":
+      return { kind: "tide", id, x, y, w: 3, h: 3, turning: false };
   }
 }
 
@@ -322,7 +348,8 @@ export function createStation(deckCells: number): StationState {
       heatGas: 0,
       baseline: { gas: [], water: 0, charge: 0, heat: 0 },
     },
-    crafting: { press: null, bench: null },
+    crafting: { press: null, bench: null, kiln: null, precision: null },
+    attending: null,
     orders: [],
     nextId,
     revision: 0,

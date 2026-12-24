@@ -43,7 +43,7 @@ export const column = async (page: Page): Promise<number> =>
 export async function holdUntil(
   page: Page,
   code: string,
-  key: "column" | "floor",
+  key: "column" | "floor" | "depth",
   op: ">=" | "<=" | "==",
   value: string | number,
 ): Promise<void> {

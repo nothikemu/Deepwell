@@ -98,11 +98,27 @@ export const SEGMENTS: readonly SegmentSpec[] = [
   ...at(across("bus", 44, 58, 27), 55, { broken: true }),
   ...across("bus", 59, 60, 27),
   part("bus", "cutoff", 0, 61, 27),
-  ...across("bus", 62, 71, 27),
+  ...across("bus", 62, 67, 27),
+  part("bus", "junction", 2, 68, 27),
+  part("bus", "run", 0, 69, 27),
+  part("bus", "junction", 0, 70, 27),
+  part("bus", "run", 0, 71, 27),
   part("bus", "elbow", 2, 72, 27),
-  // Up through the habitation floor to the wall lamp.
-  ...down("bus", 43, 19, 26),
+  // Up through the habitation floor to the wall lamp, with a tap for the precision table.
+  ...down("bus", 43, 19, 20),
+  part("bus", "junction", 3, 43, 21),
+  ...down("bus", 43, 22, 26),
   part("bus", "elbow", 1, 43, 18),
+  ...across("bus", 37, 42, 21),
+
+  // Aft of the fan: up to the weather deck kiln, and down to the tide wheel mount.
+  ...down("bus", 70, 17, 26),
+  part("bus", "elbow", 1, 70, 16),
+  ...across("bus", 71, 72, 16),
+  part("bus", "elbow", 3, 73, 16),
+  ...down("bus", 68, 28, 34),
+  part("bus", "elbow", 0, 68, 35),
+  ...across("bus", 69, 81, 35),
 
   // Command wire: the aft gauge tells the fan when to run.
   ...across("signal", 64, 71, 26),
@@ -138,6 +154,9 @@ export type DeviceSpec =
       amount: number;
       role: "source" | "sink";
     }
+  | { kind: "kiln"; id: string; x: number; y: number }
+  | { kind: "precision"; id: string; x: number; y: number }
+  | { kind: "tide"; id: string; x: number; y: number }
   | { kind: "grate"; id: string; x: number; y: number }
   | { kind: "outfall"; id: string; x: number; y: number }
   | { kind: "vent"; id: string; x: number; y: number };
@@ -173,8 +192,14 @@ export const DEVICES: readonly DeviceSpec[] = [
   },
   { kind: "fan", id: "fan.aft", x: 72, y: 28, direction: "west" },
   { kind: "vent", id: "vent.aft", x: 58, y: 29 },
+  // The public kiln and precision table the refined stock needs.
+  { kind: "kiln", id: "kiln.deck", x: 72, y: 13 },
+  { kind: "precision", id: "precision.hab", x: 34, y: 21 },
   { kind: "outfall", id: "outfall.aft", x: 74, y: 30 },
 ];
+
+/** The only spot a tide wheel can hang. */
+export const TIDE_MOUNT = { x: 82, y: 33 };
 
 /** A fan can only draw outside air where the outer wall has a duct behind it. */
 export const DUCTS: readonly { x: number; y: number }[] = [
@@ -189,7 +214,10 @@ export const STATION_FIXTURES: readonly FixtureSpec[] = [
   { id: "chest.spares", kind: "chest", column: 48, floorRow: 30, container: "spares" },
   { id: "door.aft", kind: "door", column: 57, floorRow: 30 },
   { id: "lever.vent", kind: "lever", column: 59, floorRow: 30, device: "vent.aft" },
-  { id: "strainer.landing", kind: "chest", column: 80, floorRow: 36, container: "strainer" },
+  { id: "strainer.landing", kind: "chest", column: 77, floorRow: 36, container: "strainer" },
+  { id: "kiln.works", kind: "kiln", column: 73, floorRow: 16 },
+  { id: "precision.works", kind: "precision", column: 35, floorRow: 23 },
+  { id: "mount.tide", kind: "mount", column: 81, floorRow: 36 },
 ];
 
 /** The Works spares chest: mid depth parts and a few ready kits. Finite. */

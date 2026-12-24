@@ -192,7 +192,10 @@ function diveGate(kit: Kit, gate: WallColumn, lamp: THREE.Material): void {
   kit.card(
     2.5,
     1,
-    "diveSign",
+    // The west gate goes down; the east one waits for the town boat.
+    DECK.fixtures.some((f) => f.id === "gate.west" && f.column === gate.column)
+      ? "diveSign"
+      : "boatSign",
     { x: x + inward * 0.75, y: floor + 4.1, z: BACK_Z + 1.6 },
     { emissive: 0x333333 },
   );

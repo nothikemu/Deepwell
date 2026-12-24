@@ -5,13 +5,20 @@
 import { DECK, type FixtureSpec } from "../../content/deck";
 import { getItem, type ItemId } from "../../content/items";
 import { recipeFor, type StationId } from "../../content/recipes";
-import { STATION_FIXTURES } from "../../content/station";
+import { STATION_FIXTURES, TIDE_MOUNT } from "../../content/station";
 import { DEVICE_ITEMS, placeableFor, REPAIR_PARTS, SEGMENT_ITEMS } from "../../content/utilities";
 import { cancelJob, collectJob, startJob, workJob } from "../crafting/crafting";
 import { countItem, giveItems, takeItems, type InventoryState } from "../inventory/inventory";
 import { WATER_CAPACITY } from "../fluids/water";
 import { floorRowFor, inStation, roomAt, ROOMS } from "./layout";
-import { createDevice, footprint, type Order, type Segment, type StationState } from "./state";
+import {
+  createDevice,
+  footprint,
+  type CraftStation,
+  type Order,
+  type Segment,
+  type StationState,
+} from "./state";
 import { leakCell } from "./step";
 
 export interface Worker {
@@ -110,6 +117,14 @@ export function placementError(
 ): "cannot_build" | "occupied" | null {
   const part = placeableFor(item);
   if (!part) return "cannot_build";
+  if (part.type === "device" && part.kind === "tide") {
+    if (x !== TIDE_MOUNT.x || y !== TIDE_MOUNT.y) return "cannot_build";
+    const there = state.devices.some((d) => d.kind === "tide");
+    const queued = state.orders.some(
+      (o) => o.kind === "build" && o.id !== ignore && o.item === item,
+    );
+    return there || queued ? "occupied" : null;
+  }
   const pending = state.orders.filter((o) => o.kind === "build" && o.id !== ignore);
   if (part.type === "segment") {
     if (!inStation(x, y) || floorRowFor(x, y) === null) return "cannot_build";
@@ -148,15 +163,17 @@ export function queueBuild(
   const error = placementError(state, item, x, y);
   if (error) return refuse(error);
   if (spare(state, inventory, item) < 1) return refuse("missing_parts");
-  const device = placeableFor(item)!.type === "device";
+  const part = placeableFor(item)!;
+  const device = part.type === "device";
+  const mounted = part.type === "device" && part.kind === "tide";
   addOrder(state, {
     kind: "build",
     item,
     rotation,
     x,
     y,
-    centre: x + (device ? 1 : 0.5),
-    floorRow: floorRowFor(x, y)!,
+    centre: mounted ? x - 1 : x + (device ? 1 : 0.5),
+    floorRow: mounted ? 36 : floorRowFor(x, y)!,
     total: device ? WORK_TICKS.device : WORK_TICKS.segment,
   });
   return { ok: true };
@@ -184,7 +201,7 @@ function queueOn(
   if (busy) return refuse("busy");
   const x = segment?.x ?? device!.x;
   const y = segment?.y ?? device!.y;
-  const floorRow = floorRowFor(x, y);
+  const floorRow = device?.kind === "tide" ? 36 : floorRowFor(x, y);
   if (floorRow === null) return refuse("cannot_build");
   addOrder(state, {
     kind,
@@ -199,7 +216,7 @@ function queueOn(
   return { ok: true };
 }
 
-export const REMOVABLE: readonly string[] = ["bank", "dynamo", "fan"];
+export const REMOVABLE: readonly string[] = ["bank", "dynamo", "fan", "tide"];
 
 export const queueDismantle = (state: StationState, target: Target): Plan =>
   queueOn(state, "dismantle", target, (kind) => REMOVABLE.includes(kind));
@@ -268,7 +285,13 @@ function complete(state: StationState, inventory: InventoryState, order: Order):
     return { inventory: next };
   }
   const device = state.devices.find((d) => d.id === order.device);
-  if (!device || (device.kind !== "bank" && device.kind !== "dynamo" && device.kind !== "fan")) {
+  if (
+    !device ||
+    (device.kind !== "bank" &&
+      device.kind !== "dynamo" &&
+      device.kind !== "fan" &&
+      device.kind !== "tide")
+  ) {
     return { inventory };
   }
   const next = giveItems(inventory, DEVICE_ITEMS[device.kind], 1, ["pack"]);
@@ -315,10 +338,11 @@ function place(state: StationState, order: Order & { kind: "build" }): void {
   state.devices = [...state.devices, createDevice(spec)].sort((a, b) => a.id.localeCompare(b.id));
 }
 
-export type CraftStation = "press" | "bench";
+export type { CraftStation };
+export const STATIONS: readonly CraftStation[] = ["press", "bench", "kiln", "precision"];
 
 const stationOfRecipe = (station: StationId): CraftStation =>
-  station === "press" ? "press" : "bench";
+  station === "install" ? "bench" : station;
 
 export function startCraft(
   state: StationState,
@@ -358,6 +382,8 @@ export function togglePedalling(state: StationState, id: string): boolean {
 }
 
 const stationSpot = (station: CraftStation) => STATION_FIXTURES.find((f) => f.kind === station)!;
+/** The fixture a craft command must be in reach of. */
+export const stationFixtureId = (station: CraftStation) => stationSpot(station).id;
 
 /** One motion tick of whatever the worker is standing by. */
 export function advanceWork(
@@ -391,10 +417,18 @@ export function advanceWork(
     return { inventory: outcome.inventory, events };
   }
 
-  for (const station of ["press", "bench"] as const) {
+  state.attending = null;
+  for (const station of STATIONS) {
     const job = state.crafting[station];
     const spot = stationSpot(station);
     if (!job || !atSite(worker, spot.column + 0.5, spot.floorRow)) continue;
+    // A kiln or precision table holds the job until it has power.
+    if (station === "kiln" || station === "precision") {
+      state.attending = station;
+      const bench = state.devices.find((d) => d.kind === station);
+      const powered = bench !== undefined && "powered" in bench && bench.powered;
+      if (job.progress < job.total && !powered) continue;
+    }
     const worked = workJob(job, 1);
     state.crafting[station] = worked;
     const delivered = collectJob(inventory, worked, ["pack"]);
@@ -434,13 +468,16 @@ export function activeWork(state: StationState, worker: Worker): Activity | null
           : null;
     return { label: waiting ?? ORDER_LABELS[order.kind], ratio: order.progress / order.total };
   }
-  for (const station of ["press", "bench"] as const) {
+  for (const station of STATIONS) {
     const job = state.crafting[station];
     const spot = stationSpot(station);
     if (!job || !atSite(worker, spot.column + 0.5, spot.floorRow)) continue;
     const full = job.progress >= job.total;
+    const bench = state.devices.find((d) => d.kind === station);
+    const starved = !full && bench !== undefined && "powered" in bench && !bench.powered;
+    const making = `Making ${getItem(job.recipe).name}`;
     return {
-      label: full ? "No room for it yet" : `Making ${getItem(job.recipe).name}`,
+      label: full ? "No room for it yet" : starved ? "No power. Inspect says why" : making,
       ratio: job.progress / job.total,
     };
   }
@@ -453,7 +490,9 @@ export function stationTargets(state: StationState): FixtureSpec[] {
   for (const d of state.devices) {
     if (d.kind === "lamp" || d.kind === "grate" || d.kind === "outfall" || d.kind === "vent")
       continue;
-    const floorRow = floorRowFor(d.x, d.y);
+    // Benches are reached through their station fixtures.
+    if (d.kind === "kiln" || d.kind === "precision") continue;
+    const floorRow = d.kind === "tide" ? 36 : floorRowFor(d.x, d.y);
     if (floorRow === null) continue;
     targets.push({ id: d.id, kind: "machine", column: d.x + d.w / 2 - 0.5, floorRow, top: d.y });
   }

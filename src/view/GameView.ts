@@ -21,6 +21,9 @@ import { REACH_SECONDS, Watchkeeper } from "./models/watchkeeper";
 import { pickFixture } from "./pick";
 import { GradePass } from "./post/grade";
 import { WaterPass } from "./post/water";
+import { DiveScene } from "./dive/DiveScene";
+import type { DiveState } from "../sim/dive/dive";
+import type { Suit } from "../content/gear";
 import { Backdrop } from "./scene/backdrop";
 import { LightRig } from "./scene/lights";
 import { NearCables } from "./scene/cables";
@@ -61,6 +64,13 @@ export interface ViewFrame {
   time: number;
   reducedMotion: boolean;
   showGrid: boolean;
+  /** Set while diving: the sea is drawn instead of the rig. */
+  sea: {
+    dive: DiveState;
+    previous: { x: number; y: number } | null;
+    suit: Suit;
+    lampTier: number;
+  } | null;
 }
 
 /** How far behind the walking plane the cables and pipes hang, in cells. */
@@ -112,6 +122,9 @@ export class GameView {
 
   private readonly renderer: THREE.WebGLRenderer;
   private readonly composer: EffectComposer;
+  private readonly rigPasses: { enabled: boolean }[];
+  private readonly seaPass: RenderPass;
+  private readonly dive: DiveScene;
   private readonly water = new WaterPass();
   private readonly bloom: UnrealBloomPass;
   private readonly grade = new GradePass();
@@ -199,8 +212,13 @@ export class GameView {
       0.4,
       0.92,
     );
+    this.dive = new DiveScene(this.mats, this.envMap);
+    this.seaPass = new RenderPass(this.dive.scene, this.camera);
+    this.seaPass.enabled = false;
+    this.rigPasses = [behind, front, this.water];
     this.composer.addPass(behind);
     this.composer.addPass(front);
+    this.composer.addPass(this.seaPass);
     this.composer.addPass(this.water);
     this.composer.addPass(this.bloom);
     this.composer.addPass(new OutputPass());
@@ -244,7 +262,42 @@ export class GameView {
     };
   }
 
+  private show(sea: boolean): void {
+    if (this.seaPass.enabled === sea) return;
+    this.seaPass.enabled = sea;
+    for (const pass of this.rigPasses) pass.enabled = !sea;
+    if (sea) this.dive.reset();
+    else this.cameraState = null;
+  }
+
+  private renderSea(frame: ViewFrame, sea: NonNullable<ViewFrame["sea"]>): void {
+    const { dt, time } = frame;
+    const minute = frame.minute + (frame.tick % TICKS_PER_MINUTE) / TICKS_PER_MINUTE;
+    this.dive.update(
+      {
+        ...sea,
+        alpha: frame.alpha,
+        tick: frame.tick,
+        time,
+        dt,
+        daylight: daylight(minute),
+        reducedMotion: frame.reducedMotion,
+        lamp: frame.devices.lamp,
+        scale: this.renderScale,
+      },
+      this.camera,
+      CAMERA_PITCH,
+    );
+    this.renderer.toneMappingExposure = 1.05;
+    this.grade.night = 0.3;
+    this.bloom.strength = 0.3;
+    this.renderer.info.reset();
+    this.composer.render(dt);
+  }
+
   render(frame: ViewFrame): void {
+    this.show(frame.sea !== null);
+    if (frame.sea) return this.renderSea(frame, frame.sea);
     const { motion, previous, alpha, dt, time } = frame;
     const x = subToPx(lerp(previous.x, motion.x, alpha));
     const y = subToPx(lerp(previous.y, motion.y, alpha));
@@ -445,6 +498,7 @@ export class GameView {
   }
 
   dispose(): void {
+    this.dive.dispose();
     disposeGeometries(this.scene);
     disposeGeometries(this.backdrop.scene);
     this.grid?.traverse((o) => {

@@ -29,6 +29,9 @@ const MARKER_HEIGHT: Record<FixtureKind, number> = {
   lever: 2.6,
   machine: 2.5,
   segment: 2.5,
+  kiln: 3.5,
+  precision: 2.6,
+  mount: 2.8,
 };
 
 export interface StationFrame {
